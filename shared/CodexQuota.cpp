@@ -4,6 +4,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstdlib>
+#include <ctime>
 #include <mutex>
 #include <thread>
 
@@ -209,14 +210,18 @@ void appendDial(KuroQuotaBadge& badge, const Json* window) {
     const auto* used = window ? window->get("usedPercent") : nullptr;
     if (!used || used->type != Json::JNumber || !(used->n >= 0 && used->n <= 100)) return;
     std::string duration;
+    auto& dial = badge.dials[badge.count++];
     const auto* length = window->get("windowDurationMins");
     if (length && length->type == Json::JNumber && length->n >= 1 && length->n <= INT32_MAX) {
         int mins = (int)length->n;
+        dial.windowMinutes = mins;
         if (mins % 1440 == 0) duration = std::to_string(mins / 1440) + "d";
         else if (mins % 60 == 0) duration = std::to_string(mins / 60) + "h";
         else duration = std::to_string(mins) + "m";
     }
-    auto& dial = badge.dials[badge.count++];
+    const auto* reset = window->get("resetsAt");
+    if (reset && reset->type == Json::JNumber && reset->n >= 1 && reset->n < 253402300800.0)
+        dial.resetsAt = static_cast<int64_t>(reset->n);
     dial.remaining = (int)std::round(100 - used->n);
     dial.rgb = ringColor(dial.remaining);
     std::snprintf(dial.title, sizeof(dial.title), "%s%s", badge.count == 1 && !duration.empty() ? "Codex · " : "",
@@ -326,6 +331,86 @@ void kurocat_quota_stop() {
 KuroQuotaBadge kurocat_quota_badge() {
     std::lock_guard<std::mutex> lock(mutex);
     return snapshot;
+}
+
+int kurocat_quota_hover(KuroQuotaHover* hover, KuroQuotaPoint origin, int count,
+                        double mouseX, double mouseY, double now) {
+    const double x = mouseX - origin.x, y = mouseY - origin.y;
+    const int hit = x >= 0 && x < count * KuroQuotaCellWidth && y >= 0 && y < KuroQuotaHeight
+                  ? 1 + static_cast<int>(x / KuroQuotaCellWidth) : 0;
+    if (hit != hover->candidate) {
+        hover->candidate = hit;
+        hover->since = now;
+    }
+    const int visible = now - hover->since >= 0.35 ? hit : 0;
+    if (visible == hover->visible && (!visible || now < hover->nextRefresh)) return 0;
+    hover->visible = visible;
+    hover->nextRefresh = now + 1.0;
+    return 1;
+}
+
+KuroQuotaTip kurocat_quota_tip(KuroQuotaDial dial, int language, int64_t now) {
+    KuroQuotaTip tip{};
+    auto tr = [language](const char* zh, const char* en, const char* ru) {
+        return kuro_i18n::pick(language, zh, en, ru);
+    };
+    const int minutes = dial.windowMinutes;
+    if (minutes > 0) {
+        int divisor = minutes % 1440 == 0 ? 1440 : minutes % 60 == 0 ? 60 : 1;
+        auto unit = divisor == 1440 ? tr("天", "d", "дн.") : divisor == 60 ? tr("小时", "h", "ч.") : tr("分钟", "min", "мин.");
+        std::snprintf(tip.heading, sizeof(tip.heading), tr("Codex · %d %s额度", "Codex · %d %s quota", "Codex · лимит на %d %s"), minutes/divisor, unit);
+    } else {
+        std::snprintf(tip.heading, sizeof(tip.heading), "%s", tr("Codex 额度", "Codex quota", "Лимит Codex"));
+    }
+    tip.height = 52;
+    if (dial.remaining < 0) {
+        std::snprintf(tip.usage, sizeof(tip.usage), "%s", dial.remaining == -2
+            ? tr("正在读取额度…", "Reading quota…", "Загрузка лимита…")
+            : tr("额度暂不可用", "Quota unavailable", "Лимит недоступен"));
+        return tip;
+    }
+    std::snprintf(tip.usage, sizeof(tip.usage), tr("剩余 %d%%   ·   已用 %d%%", "%d%% left   ·   %d%% used",
+                  "Осталось %d%%   ·   Израсх. %d%%"), dial.remaining, 100 - dial.remaining);
+    tip.height = 70;
+    char date[24]{};
+    std::tm local{};
+    auto stamp = static_cast<std::time_t>(dial.resetsAt);
+    if (dial.resetsAt > 0 && static_cast<int64_t>(stamp) == dial.resetsAt) {
+#ifdef _WIN32
+        const bool valid = localtime_s(&local, &stamp) == 0;
+#else
+        const bool valid = localtime_r(&stamp, &local) != nullptr;
+#endif
+        if (valid) std::strftime(date, sizeof(date), "%Y-%m-%d %H:%M", &local);
+    }
+    if (!date[0]) {
+        std::snprintf(tip.reset, sizeof(tip.reset), "%s", tr("重置时间暂未提供", "Reset time unavailable", "Время сброса неизвестно"));
+        return tip;
+    }
+    std::snprintf(tip.reset, sizeof(tip.reset), tr("本地重置时间  %s", "Local reset  %s", "Сброс (местн.)  %s"), date);
+    tip.height = 82;
+    auto left = (std::max<int64_t>(0, dial.resetsAt - now) + 59) / 60;
+    if (left >= 1440) {
+        std::snprintf(tip.countdown, sizeof(tip.countdown), tr("距重置约 %lld 天 %lld 小时", "About %lld d %lld h to reset", "До сброса ≈ %lld дн. %lld ч."),
+                      (long long)(left / 1440), (long long)(left / 60 % 24));
+    } else if (left >= 60) {
+        std::snprintf(tip.countdown, sizeof(tip.countdown), tr("距重置约 %lld 小时 %lld 分钟", "About %lld h %lld min to reset", "До сброса ≈ %lld ч. %lld мин."),
+                      (long long)(left / 60), (long long)(left % 60));
+    } else if (left > 0) {
+        std::snprintf(tip.countdown, sizeof(tip.countdown), tr("距重置约 %lld 分钟", "About %lld min to reset", "До сброса ≈ %lld мин."), (long long)left);
+    } else {
+        std::snprintf(tip.countdown, sizeof(tip.countdown), "%s", tr("已到重置时间，等待刷新", "Reset due · awaiting refresh", "Ожидается обновление лимита"));
+    }
+    return tip;
+}
+
+KuroQuotaPoint kurocat_quota_tip_origin(KuroQuotaPoint badge, int selected, int height, double topInset) {
+    const double center = badge.x + (selected - 0.5) * KuroQuotaCellWidth;
+    const double above = badge.y - 5 - height;
+    const double upperEdge = 2 - topInset;
+    return {std::clamp(center - KuroQuotaTipWidth / 2.0, 3.0, 357.0 - KuroQuotaTipWidth),
+            badge.y - height >= upperEdge ? std::max(above, upperEdge)
+                                          : std::min(badge.y + KuroQuotaHeight + 5, 317.0 - height)};
 }
 
 KuroQuotaPoint kurocat_quota_origin(double headX, double headY, double headScale, double earSize,

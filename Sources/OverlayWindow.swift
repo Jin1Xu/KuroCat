@@ -258,9 +258,8 @@ final class CatCanvasView: NSView {
     /// A `.kurocat` dropped onto the cat is imported and worn right away.
     var onDropSkinFiles: (([URL]) -> Void)?
 
-    /// Extra transparent space reserved above the cat canvas, so the hourly
-    /// toast pill (60pt above the head) never gets clipped by the view bounds.
-    static let contentTopInset: CGFloat = 64
+    /// Headroom for the hourly toast and quota details above the ears.
+    static let contentTopInset: CGFloat = 96
 
     private var lastHoverCanvasPt: CGPoint?
     private var isDragging = false
@@ -303,9 +302,13 @@ final class CatCanvasView: NSView {
     }
     private var codexQuota: [QuotaDial] = []
     private var quotaImage: NSImage?
+    private var quotaSnapshot = KuroQuotaBadge()
+    private var quotaHover = KuroQuotaHover()
+    private var drawnQuotaOrigin = KuroQuotaPoint(x: -1000, y: -1000)
 
     func refreshCodexQuota() {
         let badge = kurocat_quota_badge()
+        quotaSnapshot = badge
         let dials = [QuotaDial(badge.dials.0), QuotaDial(badge.dials.1)].prefix(Int(badge.count))
         guard !codexQuota.elementsEqual(dials) else { return }
         codexQuota = Array(dials)
@@ -353,7 +356,35 @@ final class CatCanvasView: NSView {
         let pixel = ctx.convertToDeviceSpace(CGPoint(x: origin.x, y: origin.y))
         let aligned = ctx.convertToUserSpace(CGPoint(x: pixel.x.rounded(), y: pixel.y.rounded()))
         let rect = NSRect(origin: aligned, size: image.size)
+        drawnQuotaOrigin = KuroQuotaPoint(x: aligned.x, y: aligned.y)
         image.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+        let selected = quotaHover.visible
+        guard selected > 0, selected <= quotaSnapshot.count else { return }
+        let dial = selected == 1 ? quotaSnapshot.dials.0 : quotaSnapshot.dials.1
+        let language: Int32
+        switch settings.appLanguage {
+        case .zh: language = 0
+        case .en: language = 1
+        case .ru: language = 2
+        }
+        let tip = kurocat_quota_tip(dial, language, Int64(Date().timeIntervalSince1970))
+        let pos = kurocat_quota_tip_origin(drawnQuotaOrigin, selected, tip.height, Self.contentTopInset)
+        let box = CGRect(x: pos.x, y: pos.y, width: CGFloat(KuroQuotaTipWidth), height: CGFloat(tip.height))
+        NSColor(calibratedWhite: 0.095, alpha: 0.98).setFill()
+        let card = NSBezierPath(roundedRect: box.insetBy(dx: 0.5, dy: 0.5), xRadius: 10, yRadius: 10)
+        card.fill()
+        NSColor(white: 0.52, alpha: 0.55).setStroke()
+        card.stroke()
+        func line<T>(_ bytes: T, _ y: CGFloat, _ size: CGFloat, _ weight: NSFont.Weight, _ tone: CGFloat) {
+            let text = withUnsafeBytes(of: bytes) { String(decoding: $0.prefix(while: { $0 != 0 }), as: UTF8.self) }
+            (text as NSString).draw(at: NSPoint(x: box.minX + 12, y: box.minY + y), withAttributes: [
+                .font: NSFont.monospacedDigitSystemFont(ofSize: size, weight: weight),
+                .foregroundColor: NSColor(white: tone, alpha: 1)])
+        }
+        line(tip.heading, 5, 11.5, .medium, 0.83)
+        line(tip.usage, 22, 15, .semibold, 1)
+        line(tip.reset, 44, 12, .regular, 0.94)
+        line(tip.countdown, 62, 11.5, .regular, 0.78)
     }
     var forceClickThroughForModal = false
 
@@ -489,6 +520,13 @@ final class CatCanvasView: NSView {
     /// Updates smart click-through, cursor shape, and head petting strokes.
     func updateHoverAndClickThrough() {
         guard let win = window else { return }
+        let screenPt = NSEvent.mouseLocation
+        let canvasPt = canvasPoint(fromScreenPoint: screenPt)
+        let canShowQuota = !forceClickThroughForModal && !isDraggingOrResizing && !CatSettings.shared.isEditMode && !toastActive
+        if kurocat_quota_hover(&quotaHover, drawnQuotaOrigin, canShowQuota ? quotaSnapshot.count : 0,
+                               Double(canvasPt?.x ?? -.infinity), Double(canvasPt?.y ?? -.infinity), CACurrentMediaTime()) != 0 {
+            needsDisplay = true
+        }
         if forceClickThroughForModal {
             if !win.ignoresMouseEvents {
                 win.ignoresMouseEvents = true
@@ -503,8 +541,7 @@ final class CatCanvasView: NSView {
             return
         }
 
-        let screenPt = NSEvent.mouseLocation
-        guard let pt = canvasPoint(fromScreenPoint: screenPt) else {
+        guard let pt = canvasPt else {
             if lastHoverWasInside || lastHoverCanvasPt != nil {
                 lastHoverWasInside = false
                 lastHoverCanvasPt = nil

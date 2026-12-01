@@ -54,6 +54,7 @@ __CRT_UUID_DECL(IAudioMeterInformation, 0xc02216f6, 0x8c67, 0x4b5b,
 #include "KeyMap.hpp"
 #include "../../shared/UpdateVerify.hpp"
 #include "../../shared/CodexQuota.h"
+#include <ctime>
 #include "InputEngine.hpp"
 #include "CatPhysics.hpp"
 #include "GamepadInput.hpp"
@@ -271,6 +272,8 @@ struct RenderedPoseSnapshot {
 
 struct AppState {
     KuroQuotaBadge quota{};
+    KuroQuotaHover quotaHover{};
+    KuroQuotaPoint drawnQuotaOrigin{-1000, -1000};
     HWND hwnd = nullptr;
     bool isRecreatingHwnd = false;
     bool changelogPending = false;
@@ -4822,6 +4825,7 @@ void tickAndRender(AppState& app) {
     app.physics.skinSwap.update(curSkin, dt, app.settings.skinSwapAnimation);
 
     // Smart Click-Through + Petting Detection
+    KuroQuotaPoint quotaPointer{-1000, -1000};
     if (!app.isDragging && app.activeResizeCorner < 0 && !app.isRotating) {
         POINT cur = {};
         GetCursorPos(&cur);
@@ -4830,6 +4834,7 @@ void tickAndRender(AppState& app) {
                 (float)(cur.x - wr.left) / (float)w * CatPhysics::CanvasWidth,
                 (float)(cur.y - wr.top)  / (float)h * CatPhysics::CanvasHeight
             };
+            if (!app.settings.isEditMode) quotaPointer = {rawCp.x, rawCp.y};
             if (app.settings.isEditMode) {
                 setClickThrough(app.hwnd, false);
                 app.hasLastHover = false;
@@ -4872,6 +4877,9 @@ void tickAndRender(AppState& app) {
             setClickThrough(app.hwnd, clickThrough);
         }
     }
+
+    if (kurocat_quota_hover(&app.quotaHover, app.drawnQuotaOrigin, app.quota.count, quotaPointer.x, quotaPointer.y, now))
+        app.forceRedraw = true;
 
     if (app.pendingMenuAfterAlt) {
         if ((GetAsyncKeyState(VK_MENU) & 0x8000) == 0) {
@@ -4957,6 +4965,7 @@ void tickAndRender(AppState& app) {
         auto pos = kurocat_quota_origin(head.x, head.y, skin.shape.headScale, skin.shape.earSize,
             app.physics.lieIntensity.value, app.settings.flipHorizontal, app.settings.rotationDeg, 0, app.quota.count);
         Gdiplus::RectF badge((float)pos.x, (float)pos.y, (float)(KuroQuotaCellWidth * app.quota.count), KuroQuotaHeight);
+        app.drawnQuotaOrigin = pos;
         Gdiplus::GraphicsPath shape;
         dressing::roundRect(shape, badge, 15);
         Gdiplus::SolidBrush background(Gdiplus::Color(240, 22, 22, 22));
@@ -4977,6 +4986,25 @@ void tickAndRender(AppState& app) {
                 Gdiplus::Color(255,207,207,207), Gdiplus::RectF(x + 35, badge.Y + 1, 65, 16));
             dressing::text(g, utf8ToWide(dial.value), 16, Gdiplus::FontStyleBold,
                 Gdiplus::Color(255,255,255,255), Gdiplus::RectF(x + 34, badge.Y + 13, 66, 22));
+        }
+        int selected = app.quotaHover.visible;
+        if (selected > 0 && selected <= app.quota.count) {
+            auto tip = kurocat_quota_tip(app.quota.dials[selected-1], app.settings.language, std::time(nullptr));
+            auto p = kurocat_quota_tip_origin(pos, selected, tip.height, 0);
+            Gdiplus::RectF box((float)p.x, (float)p.y, KuroQuotaTipWidth, (float)tip.height);
+            Gdiplus::GraphicsPath card;
+            dressing::roundRect(card, box, 10);
+            g.FillPath(&background, &card);
+            Gdiplus::Pen border(Gdiplus::Color(140, 133, 133, 133), 1);
+            g.DrawPath(&border, &card);
+            auto line = [&](const char* text, float y, float size, int style, BYTE gray) {
+                if (*text) dressing::text(g, utf8ToWide(text), size, style, Gdiplus::Color(255,gray,gray,gray),
+                    Gdiplus::RectF(box.X + 10, box.Y + y, box.Width - 18, size + 7));
+            };
+            line(tip.heading, 4, 11.5f, Gdiplus::FontStyleRegular, 214);
+            line(tip.usage, 21, 15, Gdiplus::FontStyleBold, 255);
+            line(tip.reset, 43, 12, Gdiplus::FontStyleRegular, 240);
+            line(tip.countdown, 61, 11.5f, Gdiplus::FontStyleRegular, 200);
         }
     }
 

@@ -22,6 +22,7 @@
 #include "KeyMap.hpp"
 #include "../../shared/UpdateVerify.hpp"
 #include "../../shared/CodexQuota.h"
+#include <ctime>
 #include "../../shared/UiLanguage.hpp"
 #include "InputEngine.hpp"
 #include "CatPhysics.hpp"
@@ -71,6 +72,8 @@ static inline std::string TS(const std::string& zh, const std::string& en, const
 
 struct LinuxApp {
     KuroQuotaBadge quota{};
+    KuroQuotaHover quotaHover{};
+    KuroQuotaPoint drawnQuotaOrigin{-1000, -1000};
     GtkWidget* window = nullptr;
     GtkWidget* drawArea = nullptr;
     G_GNUC_BEGIN_IGNORE_DEPRECATIONS
@@ -2831,12 +2834,23 @@ static gboolean onDraw(GtkWidget* widget, cairo_t* cr, gpointer) {
         const auto head = CatRenderer::headPosition(g_app->physics, skin);
         auto pos = kurocat_quota_origin(head.x, head.y, skin.shape.headScale, skin.shape.earSize,
             g_app->physics.lieIntensity.value, g_app->settings.flipHorizontal, g_app->settings.rotationDeg, 0, quota.count);
+        g_app->drawnQuotaOrigin = pos;
         cairo_translate(cr, pos.x, pos.y);
         roundedRectPath(cr, 0, 0, KuroQuotaCellWidth * quota.count, KuroQuotaHeight, 15);
         cairo_set_source_rgba(cr, 0.085, 0.085, 0.085, 0.94);
         cairo_fill(cr);
         auto* layout = pango_cairo_create_layout(cr);
         auto* font = pango_font_description_from_string("Sans Medium");
+        auto text = [&](const char* value, double x, double y, double size, double gray, PangoWeight weight) {
+            if (!*value) return;
+            pango_font_description_set_absolute_size(font, size * PANGO_SCALE);
+            pango_font_description_set_weight(font, weight);
+            pango_layout_set_font_description(layout, font);
+            pango_layout_set_text(layout, value, -1);
+            cairo_set_source_rgb(cr, gray, gray, gray);
+            cairo_move_to(cr, x, y);
+            pango_cairo_show_layout(cr, layout);
+        };
         constexpr double pi = 3.141592653589793;
         cairo_set_line_width(cr, 3);
         cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
@@ -2851,17 +2865,24 @@ static gboolean onDraw(GtkWidget* widget, cairo_t* cr, gpointer) {
                 cairo_arc(cr, x + 19, 18, 10, -pi / 2, -pi / 2 + dial.remaining * pi / 50);
                 cairo_stroke(cr);
             }
-            auto text = [&](const char* value, double size, double y, double gray, PangoWeight weight) {
-                pango_font_description_set_absolute_size(font, size * PANGO_SCALE);
-                pango_font_description_set_weight(font, weight);
-                pango_layout_set_font_description(layout, font);
-                pango_layout_set_text(layout, value, -1);
-                cairo_set_source_rgb(cr, gray, gray, gray);
-                cairo_move_to(cr, x + 37, y);
-                pango_cairo_show_layout(cr, layout);
-            };
-            text(dial.title, 10.5, 2, 0.81, PANGO_WEIGHT_MEDIUM);
-            text(dial.value, 16, 13, 1, PANGO_WEIGHT_SEMIBOLD);
+            text(dial.title, x + 37, 2, 10.5, 0.81, PANGO_WEIGHT_MEDIUM);
+            text(dial.value, x + 37, 13, 16, 1, PANGO_WEIGHT_SEMIBOLD);
+        }
+        int selected = g_app->quotaHover.visible;
+        if (selected > 0 && selected <= quota.count) {
+            auto tip = kurocat_quota_tip(quota.dials[selected-1], g_app->settings.language, std::time(nullptr));
+            auto p = kurocat_quota_tip_origin(pos, selected, tip.height, 0);
+            cairo_translate(cr, p.x - pos.x, p.y - pos.y);
+            roundedRectPath(cr, 0.5, 0.5, KuroQuotaTipWidth - 1, tip.height - 1, 10);
+            cairo_set_source_rgba(cr, 0.095, 0.095, 0.095, 0.98);
+            cairo_fill_preserve(cr);
+            cairo_set_line_width(cr, 1);
+            cairo_set_source_rgba(cr, 0.52, 0.52, 0.52, 0.55);
+            cairo_stroke(cr);
+            text(tip.heading, 12, 5, 11.5, 0.83, PANGO_WEIGHT_MEDIUM);
+            text(tip.usage, 12, 22, 15, 1, PANGO_WEIGHT_SEMIBOLD);
+            text(tip.reset, 12, 44, 12, 0.94, PANGO_WEIGHT_NORMAL);
+            text(tip.countdown, 12, 62, 11.5, 0.78, PANGO_WEIGHT_NORMAL);
         }
         pango_font_description_free(font);
         g_object_unref(layout);
@@ -3500,6 +3521,7 @@ static gboolean onFrameTick(gpointer) {
     const int winW = g_app->winW * cursorScale, winH = g_app->winH * cursorScale;
 
     // Petting detection using global cursor position (works in Smart AND Full Click-Through modes!)
+    KuroQuotaPoint quotaPointer{-1000, -1000};
     if (g_app->input.hasExactCursorPosition() &&
         !g_app->isDragging && !g_app->isRotating && g_app->activeResizeCorner < 0 && winW > 0 && winH > 0) {
         Pt cur = g_app->input.lastCursorPos;
@@ -3508,6 +3530,7 @@ static gboolean onFrameTick(gpointer) {
                 (cur.x - (float)winX) / (float)winW * CatPhysics::CanvasWidth,
                 (cur.y - (float)winY) / (float)winH * CatPhysics::CanvasHeight
             };
+            if (!g_app->settings.isEditMode) quotaPointer = {rawCp.x, rawCp.y};
             Pt cp = CatRenderer::canvasPointToCatSpace(rawCp, g_app->settings.flipHorizontal, g_app->settings.rotationDeg);
             CatHitZone zone = CatRenderer::hitTest(cp, g_app->physics, activeSkin(*g_app));
             g_app->physics.updateTailHover(&cp);
@@ -3537,6 +3560,9 @@ static gboolean onFrameTick(gpointer) {
         g_app->physics.updateTailHover(nullptr);
         g_app->hasLastHover = false;
     }
+
+    if (kurocat_quota_hover(&g_app->quotaHover, g_app->drawnQuotaOrigin, g_app->quota.count, quotaPointer.x, quotaPointer.y, now))
+        gtk_widget_queue_draw(g_app->drawArea);
 
     // Physics clamps dt to 1/25s; sub-step slower idle frames so animations keep real-time speed.
     int substeps = std::max(1, std::min(4, (int)std::ceil(dt / 0.034f)));

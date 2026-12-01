@@ -22,6 +22,8 @@ def fake_server():
     read = json.loads(input())
     assert read["method"] == "account/rateLimits/read"
     first = {"primary": bucket(300, 50), "secondary": bucket(10080, 100)}
+    first["primary"]["resetsAt"] = 1800000000
+    first["secondary"]["resetsAt"] = 1800086400
     send({"id": read["id"], "result": {"rateLimitsByLimitId": {"codex": first}}})
     time.sleep(0.35)
     for name in ["other", "codex"]:
@@ -39,7 +41,7 @@ def run():
         binary = root / "monitor"
         subprocess.run(["c++", "-std=c++17", "-pthread", str(repo / "shared/CodexQuota.cpp"),
                         str(source.with_name("monitor_test.cpp")), "-o", str(binary)], check=True)
-        env = {**os.environ, "HOME": directory, "PATH": directory + os.pathsep + os.environ["PATH"]}
+        env = {**os.environ, "HOME": directory, "PATH": directory + os.pathsep + os.environ["PATH"], "TZ": "UTC"}
         expected = ["Codex … #97a3ab", "Codex · 5h 50% #3b82f6 / 7d 0% #ef4444",
                     "Codex · 7d 100% #22c55e", "Codex — #97a3ab"]
         for args in ([], [root / "missing"]):
