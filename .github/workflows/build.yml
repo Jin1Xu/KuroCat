@@ -95,7 +95,7 @@ jobs:
           path: windows/KuroCat.exe
 
   build-macos:
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     steps:
       - name: Checkout
         uses: actions/checkout@v4
