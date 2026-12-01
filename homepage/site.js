@@ -109,13 +109,16 @@
 
   /* ---------- Reward dialog ---------- */
   var dlg = $('#rewardDialog');
-  var openReward = $('#openRewardBtn');
-  if (dlg && openReward && typeof dlg.showModal === 'function') {
-    openReward.addEventListener('click', function () { dlg.showModal(); });
+  var rewardButtons = $$('[data-open-reward]');
+  rewardButtons.forEach(function (button) {
+    button.addEventListener('click', function () {
+      if (dlg && typeof dlg.showModal === 'function') dlg.showModal();
+      else window.open(BASE + 'assets/kurocat_reward.png', '_blank', 'noopener');
+    });
+  });
+  if (dlg) {
     $('#closeRewardBtn').addEventListener('click', function () { dlg.close(); });
     dlg.addEventListener('click', function (e) { if (e.target === dlg) dlg.close(); });
-  } else if (openReward) {
-    openReward.addEventListener('click', function () { window.open(BASE + 'assets/kurocat_reward.jpg', '_blank', 'noopener'); });
   }
 
   /* ---------- GitHub stars (badge on the nav circle) ---------- */

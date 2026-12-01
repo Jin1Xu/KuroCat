@@ -14,6 +14,7 @@
 #include <mutex>
 #include <atomic>
 #include "KeyMap.hpp"
+#include "KeyboardState.hpp"
 
 /// High-precision monotonic clock in seconds.
 inline double nowSeconds() {
@@ -61,7 +62,7 @@ public:
                 USHORT flags = (kb->flags & LLKHF_EXTENDED) ? RI_KEY_E0 : 0;
                 PhysicalKey key = mapRawInputKey((USHORT)kb->scanCode, flags, (USHORT)kb->vkCode);
                 if (key != PhysicalKey::None) {
-                    s_hookInstance->enqueueHookKeyEvent(key, isDown, kb->scanCode | ((kb->flags & LLKHF_EXTENDED) ? 0xe000 : 0));
+                    s_hookInstance->enqueueHookKeyEvent(key, isDown, wininput::normalizeScan(kb->scanCode, (kb->flags & LLKHF_EXTENDED) != 0, kb->vkCode == VK_PAUSE), static_cast<UINT>(physicalKeyToVk(key)), kb->time);
                 }
             }
         }
@@ -132,12 +133,17 @@ public:
         std::vector<HookKeyEvent> local;
         {
             std::lock_guard<std::mutex> lk(hookQueueMu_);
-            if (hookQueue_.empty()) return;
-            local.swap(hookQueue_);
+            // Give Raw Input a short opportunity to claim the gesture first.
+            auto end = std::find_if(hookQueue_.begin(), hookQueue_.end(), [](const HookKeyEvent& e) {
+                return nowSeconds() - e.received < .04;
+            });
+            local.assign(hookQueue_.begin(), end);
+            hookQueue_.erase(hookQueue_.begin(), end);
         }
         for (const HookKeyEvent& ev : local) {
             if (isTypingKey(ev.key)) lastHookTypingTime_ = nowSeconds();
-            setRawKeyState(ev.key, ev.isDown, ev.scanCode);
+            keyboard_.event(ev.key, false, 0, ev.isDown, ev.scanCode, ev.vk, ev.tick, ev.received);
+            recomputeUnifiedKeys(ev.key, ev.scanCode);
         }
     }
 
@@ -146,7 +152,7 @@ public:
         // Keyboard (Generic Desktop 0x01, Usage 0x06)
         rid[0].usUsagePage = 0x01;
         rid[0].usUsage = 0x06;
-        rid[0].dwFlags = RIDEV_INPUTSINK;
+        rid[0].dwFlags = RIDEV_INPUTSINK | RIDEV_DEVNOTIFY;
         rid[0].hwndTarget = hwnd;
         // Mouse (Generic Desktop 0x01, Usage 0x02)
         rid[1].usUsagePage = 0x01;
@@ -304,9 +310,8 @@ public:
     /// secure desktop was up) never reach us, so stale state would otherwise pin the cat's paws.
     void resetAllState() {
         std::vector<PhysicalKey> held(activeKeys.begin(), activeKeys.end());
-        rawKeys_.clear();
-        asyncKeys_.clear();
-        rawKeyDownTime_.clear();
+        keyboard_.reset();
+        { std::lock_guard<std::mutex> lk(hookQueueMu_); hookQueue_.clear(); }
         for (PhysicalKey k : held) recomputeUnifiedKeys(k);
         activeKeys.clear();
         pressedOrder.clear();
@@ -363,14 +368,17 @@ public:
         if (raw->header.dwType == RIM_TYPEKEYBOARD) {
             const RAWKEYBOARD& kb = raw->data.keyboard;
             // Ignore synthetic overrun / pause prefix
-            if (kb.MakeCode == 0 && kb.VKey == 0xFF) return;
+            if (!wininput::validPacket(kb.MakeCode, kb.VKey)) return;
             PhysicalKey key = mapRawInputKey(kb.MakeCode, kb.Flags, kb.VKey);
             if (key == PhysicalKey::None) return;
 
             bool isBreak = (kb.Flags & RI_KEY_BREAK) != 0;
             lastRawKbTime_ = nowSeconds();
             if (isTypingKey(key)) lastRawTypingTime_ = lastRawKbTime_;
-            setRawKeyState(key, !isBreak, kb.MakeCode | ((kb.Flags & RI_KEY_E0) ? 0xe000 : 0) | ((kb.Flags & RI_KEY_E1) ? 0xe100 : 0));
+            UINT scan = wininput::normalizeScan(kb.MakeCode, (kb.Flags & RI_KEY_E0) != 0, (kb.Flags & RI_KEY_E1) != 0);
+            keyboard_.event(key, true, reinterpret_cast<uintptr_t>(raw->header.hDevice), !isBreak,
+                            scan, static_cast<UINT>(physicalKeyToVk(key)), static_cast<DWORD>(GetMessageTime()), lastRawKbTime_);
+            recomputeUnifiedKeys(key, scan);
         } else if (raw->header.dwType == RIM_TYPEMOUSE) {
             const RAWMOUSE& m = raw->data.mouse;
             double now = nowSeconds();
@@ -419,6 +427,7 @@ public:
 
     /// Called at 60Hz from main loop to compute smooth cursor velocity (works in desktop & locked-cursor games!).
     void pollMouse(float dt) {
+        drainHookEvents();
         double now = nowSeconds();
         if (now - lastTabletScanTime_ > 2.5) {
             refreshTabletPresence(now);
@@ -458,6 +467,11 @@ public:
         return (int)recentKeyTimes_.size() * 6;
     }
 
+    void removeKeyboardDevice(HANDLE device) {
+        for (auto key : keyboard_.removeDevice(reinterpret_cast<uintptr_t>(device), nowSeconds()))
+            recomputeUnifiedKeys(key);
+    }
+
     void invalidateDeviceCache() {
         verifiedPenDeviceCache_.clear();
     }
@@ -467,13 +481,16 @@ private:
         PhysicalKey key;
         bool isDown;
         UINT scanCode;
+        UINT vk;
+        DWORD tick;
+        double received;
     };
 
-    void enqueueHookKeyEvent(PhysicalKey key, bool isDown, UINT scanCode) {
+    void enqueueHookKeyEvent(PhysicalKey key, bool isDown, UINT scanCode, UINT vk, DWORD tick) {
         {
             std::lock_guard<std::mutex> lk(hookQueueMu_);
             if (hookQueue_.size() < 256) {
-                hookQueue_.push_back({key, isDown, scanCode});
+                hookQueue_.push_back({key, isDown, scanCode, vk, tick, nowSeconds()});
             }
         }
         HWND h = hookNotifyHwnd_.load(std::memory_order_relaxed);
@@ -488,9 +505,7 @@ private:
     std::vector<HookKeyEvent> hookQueue_;
 
     std::deque<double> recentKeyTimes_;
-    std::unordered_set<PhysicalKey> rawKeys_;
-    std::unordered_set<PhysicalKey> asyncKeys_;
-    std::unordered_map<PhysicalKey, double> rawKeyDownTime_;
+    wininput::KeyboardState<PhysicalKey> keyboard_;
     std::unordered_map<HANDLE, bool> verifiedPenDeviceCache_;
     double lastRawKbTime_ = 0.0;
     double lastRawTypingTime_ = -10.0;
@@ -509,18 +524,6 @@ private:
     static bool isTypingKey(PhysicalKey key) {
         int vk = physicalKeyToVk(key);
         return (vk >= 'A' && vk <= 'Z') || vk == VK_BACK || vk == VK_DELETE;
-    }
-
-    void setRawKeyState(PhysicalKey key, bool isDown, UINT scanCode) {
-        if (isDown) {
-            rawKeys_.insert(key);
-            rawKeyDownTime_[key] = nowSeconds();
-        } else {
-            rawKeys_.erase(key);
-            asyncKeys_.erase(key);
-            rawKeyDownTime_.erase(key);
-        }
-        recomputeUnifiedKeys(key, scanCode);
     }
 
     static int physicalKeyToVk(PhysicalKey k) {
@@ -593,42 +596,12 @@ private:
             {VK_OEM_3, PhysicalKey::Grave}, {VK_DELETE, PhysicalKey::ForwardDelete}
         };
 
-        bool rawIdle = (now - lastRawKbTime_) > 0.20;
         for (const auto& e : kTable) {
-            bool isDown = (GetAsyncKeyState(e.vk) & 0x8000) != 0;
-            bool inRaw = rawKeys_.count(e.key) > 0;
-            bool inAsync = asyncKeys_.count(e.key) > 0;
-            if (isDown && !inRaw && !inAsync) {
-                if (isTypingKey(e.key)) lastFallbackTypingTime_ = now;
-                asyncKeys_.insert(e.key);
-                recomputeUnifiedKeys(e.key);
-            }
-        }
-
-        // Verify every currently active/raw/async key (including keys not mapped in kTable or lost under UIPI/focus shifts).
-        std::vector<PhysicalKey> tracked;
-        tracked.reserve(activeKeys.size() + rawKeys_.size() + asyncKeys_.size());
-        for (PhysicalKey k : activeKeys) tracked.push_back(k);
-        for (PhysicalKey k : rawKeys_) if (!activeKeys.count(k)) tracked.push_back(k);
-        for (PhysicalKey k : asyncKeys_) if (!activeKeys.count(k) && !rawKeys_.count(k)) tracked.push_back(k);
-
-        for (PhysicalKey k : tracked) {
-            int vk = physicalKeyToVk(k);
-            bool isDown = (vk != 0) ? ((GetAsyncKeyState(vk) & 0x8000) != 0) : false;
-            bool inRaw = rawKeys_.count(k) > 0;
-            bool inAsync = asyncKeys_.count(k) > 0;
-            double downAge = 1e9;
-            if (auto it = rawKeyDownTime_.find(k); it != rawKeyDownTime_.end()) {
-                downAge = now - it->second;
-            }
-            bool rawStale = inRaw && (rawIdle || downAge > 0.20);
-            bool capStale = (k == PhysicalKey::CapsLock) && (downAge > 0.45);
-            if (capStale || (!isDown && (inAsync || rawStale || (!inRaw && activeKeys.count(k) > 0)))) {
-                asyncKeys_.erase(k);
-                rawKeys_.erase(k);
-                rawKeyDownTime_.erase(k);
-                recomputeUnifiedKeys(k);
-            }
+            bool down = (GetAsyncKeyState(e.vk) & 0x8000) != 0;
+            bool was = keyboard_.active(e.key);
+            keyboard_.poll(e.key, down, now);
+            if (!was && keyboard_.active(e.key) && isTypingKey(e.key)) lastFallbackTypingTime_ = now;
+            recomputeUnifiedKeys(e.key);
         }
 
         // Reconcile each mouse button using its own button-event timestamp (not cursor motion!).
@@ -660,7 +633,7 @@ private:
 
     void recomputeUnifiedKeys(PhysicalKey key, UINT scanCode = 0) {
         bool wasActive = activeKeys.count(key) > 0;
-        bool isNowActive = (rawKeys_.count(key) > 0) || (asyncKeys_.count(key) > 0);
+        bool isNowActive = keyboard_.active(key);
         if (isNowActive && !wasActive) {
             activeKeys.insert(key);
             pressedOrder.erase(std::remove(pressedOrder.begin(), pressedOrder.end(), key), pressedOrder.end());

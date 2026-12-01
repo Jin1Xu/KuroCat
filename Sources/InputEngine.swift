@@ -63,6 +63,11 @@ final class InputEngine {
     private var lastRegularMouseEventTime: CFTimeInterval = 0
     private var tabletHIDManager: IOHIDManager?
 
+    // Trackpad / mouse presence (drives the trackpad that can replace the mouse)
+    private(set) var isTrackpadPresent = false
+    private(set) var isStandaloneMousePresent = false
+    private var pointerHIDManager: IOHIDManager?
+
     var isTabletConnected: Bool {
         if !tabletHardwareDevices.isEmpty { return true }
         guard lastTabletEventTime > 0 else { return false }
@@ -161,6 +166,7 @@ final class InputEngine {
     func start() {
         startLocalFallbackMonitor()
         startTabletHardwareMonitor()
+        startPointerHardwareMonitor()
         refreshPermissions()
         tryStartHID()
         tryStartEventTap()
@@ -252,6 +258,7 @@ final class InputEngine {
         workspaceObservers.removeAll()
         stopHID()
         stopTabletHardwareMonitor()
+        stopPointerHardwareMonitor()
         stopEventTap()
         if let m = localMonitor {
             NSEvent.removeMonitor(m)
@@ -347,10 +354,9 @@ final class InputEngine {
                     tapPressedKeys.remove(key)
                     keyDownTimes.removeValue(forKey: key)
                 }
+                // Released silently: onKeyUp is reserved for real releases (it drives the
+                // key-release sound), and a stuck key's real release already went unseen.
                 recomputeUnifiedKeys()
-                for key in stale {
-                    onKeyUp?(key)
-                }
             }
         }
 
@@ -370,15 +376,12 @@ final class InputEngine {
     }
 
     func resetAllKeys() {
-        let prev = activeKeys
+        // Silent reset (no onKeyUp burst): see the stuck-key path above.
         hidPressedKeys.removeAll()
         tapPressedKeys.removeAll()
         keyDownTimes.removeAll()
         pressedOrder.removeAll()
         recomputeUnifiedKeys()
-        for key in prev {
-            onKeyUp?(key)
-        }
         if leftMouseDown { updateMouseButton(0, isDown: false) }
         if rightMouseDown { updateMouseButton(1, isDown: false) }
         if otherMouseDown { updateMouseButton(2, isDown: false) }
@@ -472,6 +475,92 @@ final class InputEngine {
         tabletHardwareDevices.removeAll()
     }
 
+    // MARK: - Trackpad & Mouse Detection (for the trackpad component)
+
+    /// Auto mode shows the trackpad while a trackpad exists and no standalone mouse is plugged in.
+    var isTrackpadConnected: Bool { isTrackpadPresent && !isStandaloneMousePresent }
+
+    private func startPointerHardwareMonitor() {
+        guard pointerHIDManager == nil else { return }
+        let manager = IOHIDManagerCreate(kCFAllocatorDefault, IOOptionBits(kIOHIDOptionsTypeNone))
+        let matches: [[String: Any]] = [
+            [kIOHIDVendorIDKey as String: 0x004C],   // Apple over Bluetooth (Magic Trackpad)
+            [kIOHIDVendorIDKey as String: 0x05AC],   // Apple over USB
+            [kIOHIDDeviceUsagePageKey as String: kHIDPage_GenericDesktop, kIOHIDDeviceUsageKey as String: kHIDUsage_GD_Mouse],
+            [kIOHIDDeviceUsagePageKey as String: kHIDPage_GenericDesktop, kIOHIDDeviceUsageKey as String: kHIDUsage_GD_Keyboard],
+            [kIOHIDDeviceUsagePageKey as String: kHIDPage_KeyboardOrKeypad]
+        ]
+        IOHIDManagerSetDeviceMatchingMultiple(manager, matches as CFArray)
+        let context = Unmanaged.passUnretained(self).toOpaque()
+        IOHIDManagerRegisterDeviceMatchingCallback(manager, { ctx, _, _, _ in
+            guard let ctx else { return }
+            let engine = Unmanaged<InputEngine>.fromOpaque(ctx).takeUnretainedValue()
+            DispatchQueue.main.async { engine.refreshPointerDevices() }
+        }, context)
+        IOHIDManagerRegisterDeviceRemovalCallback(manager, { ctx, _, _, _ in
+            guard let ctx else { return }
+            let engine = Unmanaged<InputEngine>.fromOpaque(ctx).takeUnretainedValue()
+            DispatchQueue.main.async { engine.refreshPointerDevices() }
+        }, context)
+        IOHIDManagerScheduleWithRunLoop(manager, CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue)
+        // Deliberately no IOHIDManagerOpen: it fails with kIOReturnNotPermitted until Input Monitoring is
+        // granted, while device matching (all this monitor needs) works without it.
+        pointerHIDManager = manager
+        refreshPointerDevices()
+    }
+
+    private func stopPointerHardwareMonitor() {
+        if let manager = pointerHIDManager {
+            IOHIDManagerUnscheduleFromRunLoop(manager, CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue)
+            IOHIDManagerClose(manager, IOOptionBits(kIOHIDOptionsTypeNone))
+            pointerHIDManager = nil
+        }
+        isTrackpadPresent = false
+        isStandaloneMousePresent = false
+    }
+
+    /// Re-derives presence from the matched HID interfaces.
+    /// Interfaces of one physical device share a LocationID; a mouse-style interface only counts as a mouse
+    /// when that device has no keyboard interface (keyboards expose mouse collections for media keys).
+    private func refreshPointerDevices() {
+        guard let manager = pointerHIDManager else { return }
+        let devices = (IOHIDManagerCopyDevices(manager) as? Set<IOHIDDevice>) ?? []
+        let keyboardSites = devices.filter { isKeyboardInterface($0) }.map { hidLocation($0) }
+        var padFound = false
+        var mouseFound = false
+        for device in devices {
+            if isTrackpadDevice(device) {
+                padFound = true
+            } else if hidUsagePage(device) == kHIDPage_GenericDesktop, hidUsage(device) == kHIDUsage_GD_Mouse,
+                      !hidIsBuiltIn(device), !keyboardSites.contains(hidLocation(device)) {
+                mouseFound = true
+            }
+        }
+        isTrackpadPresent = padFound
+        isStandaloneMousePresent = mouseFound
+    }
+
+    private func hidNumber(_ device: IOHIDDevice, _ key: String) -> Int {
+        (IOHIDDeviceGetProperty(device, key as CFString) as? NSNumber)?.intValue ?? 0
+    }
+    private func hidLocation(_ device: IOHIDDevice) -> Int { hidNumber(device, kIOHIDLocationIDKey) }
+    private func hidUsagePage(_ device: IOHIDDevice) -> Int { hidNumber(device, kIOHIDPrimaryUsagePageKey) }
+    private func hidUsage(_ device: IOHIDDevice) -> Int { hidNumber(device, kIOHIDPrimaryUsageKey) }
+    private func hidIsBuiltIn(_ device: IOHIDDevice) -> Bool {
+        (IOHIDDeviceGetProperty(device, kIOHIDBuiltInKey as CFString) as? NSNumber)?.boolValue ?? false
+    }
+    private func isKeyboardInterface(_ device: IOHIDDevice) -> Bool {
+        hidUsagePage(device) == kHIDPage_KeyboardOrKeypad
+            || (hidUsagePage(device) == kHIDPage_GenericDesktop && hidUsage(device) == kHIDUsage_GD_Keyboard)
+    }
+
+    /// Any real pad under the hand: Magic Trackpad, the built-in one, third-party touchpads. Virtual pads excluded.
+    private func isTrackpadDevice(_ device: IOHIDDevice) -> Bool {
+        let product = (IOHIDDeviceGetProperty(device, kIOHIDProductKey as CFString) as? String)?.lowercased() ?? ""
+        guard product.contains("trackpad") || product.contains("touchpad") else { return false }
+        return !product.contains("virtual") && !product.contains("sidecar") && !product.contains("remote")
+    }
+
     private func checkTabletEvent(_ event: CGEvent) {
         let now = CACurrentMediaTime()
         let subtype = event.getIntegerValueField(.mouseEventSubtype)
@@ -507,10 +596,7 @@ final class InputEngine {
 
     // MARK: - Layer 1: IOHIDManager (Raw Kernel HID — Best for Games + IME)
 
-    private func tryStartHID() {
-        guard !isHIDActive else { return }
-        guard inputMonitoringAllowed else { return }
-
+    private func makeHIDManager() -> IOHIDManager {
         let manager = IOHIDManagerCreate(kCFAllocatorDefault, IOOptionBits(kIOHIDOptionsTypeNone))
 
         let matches: [[String: Any]] = [
@@ -536,23 +622,32 @@ final class InputEngine {
             let engine = Unmanaged<InputEngine>.fromOpaque(ctx).takeUnretainedValue()
             engine.handleHIDValue(value)
         }, context)
+        return manager
+    }
 
+    private func tryStartHID() {
+        guard !isHIDActive else { return }
+        guard inputMonitoringAllowed else { return }
+
+        // A dropped IOHIDManager never frees its kernel connections, so reuse one.
+        let manager = hidManager ?? makeHIDManager()
+        hidManager = manager
         IOHIDManagerScheduleWithRunLoop(manager, CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue)
         let openResult = IOHIDManagerOpen(manager, IOOptionBits(kIOHIDOptionsTypeNone))
-        if openResult == kIOReturnSuccess {
-            self.hidManager = manager
+        // Fails if any one device is seized (e.g. by Karabiner) even though the rest opened.
+        if openResult != kIOReturnNotPermitted {
             self.isHIDActive = true
         } else {
             IOHIDManagerUnscheduleFromRunLoop(manager, CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue)
+            IOHIDManagerClose(manager, IOOptionBits(kIOHIDOptionsTypeNone))
             self.isHIDActive = false
         }
     }
 
     private func stopHID() {
-        if let manager = hidManager {
+        if isHIDActive, let manager = hidManager {
             IOHIDManagerUnscheduleFromRunLoop(manager, CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue)
             IOHIDManagerClose(manager, IOOptionBits(kIOHIDOptionsTypeNone))
-            hidManager = nil
         }
         isHIDActive = false
         hidPressedKeys.removeAll()

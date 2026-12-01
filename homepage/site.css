@@ -620,7 +620,7 @@ h1, h2, h3, p { margin: 0; }
 .modal-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
 .modal-head h3 { font-family: var(--disp); font-weight: 900; font-size: 26px; }
 .modal-x { border: 0; background: var(--cream-2); width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; }
-.modal img { margin: 16px auto; border-radius: 16px; width: 100%; }
+.modal img { display: block; margin: 16px auto; border-radius: 16px; width: 260px; max-width: 100%; height: auto; }
 .modal-foot { font-size: 14px; color: #5A5B50; }
 
 /* ---------- Small screens: copy on top, cat in the lower half ---------- */

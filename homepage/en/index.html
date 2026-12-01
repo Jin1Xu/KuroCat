@@ -22,14 +22,14 @@
   <meta property="og:title" content="KuroCat Official | Free Open-Source Desktop Cat Pet (All Platforms)" />
   <meta property="og:description" content="KuroCat is a free, open-source native desktop cat: it taps keys as you type and widens its eyes when you shake the mouse. Built in Swift, Win32 C++ and GTK3 (1265 KB single exe on Windows) for macOS, Windows, Linux and UOS, with OBS transparent and green-screen capture, an online Skin Workshop, and zero keystroke logging or upload." />
   <meta property="og:url" content="https://kurocat.cc/en/" />
-  <meta property="og:image" content="https://kurocat.cc/assets/og-cover.png" />
+  <meta property="og:image" content="https://kurocat.cc/assets/og-cover-en.png" />
   <meta property="og:image:width" content="1200" />
   <meta property="og:image:height" content="630" />
-  <meta property="og:image:alt" content="KuroCat open-source native desktop cat website preview with live interactive web pet" />
+  <meta property="og:image:alt" content="KuroCat: a black cat in headphones sits at a keyboard pressing Fn and F1 — a tiny native desktop cat that types, mouses and games along with you" />
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:title" content="KuroCat Official | Free Open-Source Desktop Cat Pet (All Platforms)" />
   <meta name="twitter:description" content="KuroCat is a free, open-source native desktop cat: it taps keys as you type and widens its eyes when you shake the mouse. Built in Swift, Win32 C++ and GTK3 (1265 KB single exe on Windows) for macOS, Windows, Linux and UOS, with OBS transparent and green-screen capture, an online Skin Workshop, and zero keystroke logging or upload." />
-  <meta name="twitter:image" content="https://kurocat.cc/assets/og-cover.png" />
+  <meta name="twitter:image" content="https://kurocat.cc/assets/og-cover-en.png" />
 
   <link rel="icon" href="/favicon.ico" sizes="any" />
   <link rel="icon" type="image/svg+xml" href="/assets/favicon.svg" />
@@ -39,7 +39,7 @@
 
   <link rel="preload" href="../assets/fonts/sour-gummy-900-latin.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="preload" href="../assets/fonts/zcool-kuaile-subset.woff2" as="font" type="font/woff2" crossorigin />
-  <link rel="stylesheet" href="../site.css?v=096c2a3026" />
+  <link rel="stylesheet" href="../site.css?v=support-20261201" />
   <script>
     document.documentElement.classList.add('js');
     if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
@@ -111,7 +111,7 @@
         "https://github.com/chanke17/KuroCat",
         "https://workshop.kurocat.cc/"
       ],
-      "image": "https://kurocat.cc/assets/og-cover.png",
+      "image": "https://kurocat.cc/assets/og-cover-en.png",
       "screenshot": [
         "https://kurocat.cc/assets/preview_siamese.jpg",
         "https://kurocat.cc/assets/preview_black.jpg",
@@ -254,6 +254,7 @@
         <nav class="nav-pills" aria-label="Main navigation">
           <a class="pill pill-cream" href="#skins">Skins</a>
           <a class="pill pill-ink" href="https://workshop.kurocat.cc/" target="_blank" rel="noopener">Skin Workshop</a>
+          <button class="pill pill-cream" type="button" data-open-reward aria-haspopup="dialog" aria-controls="rewardDialog">Support</button>
         </nav>
         <div class="nav-end">
           <a class="pill pill-cream pill-lang" href="/" hreflang="zh-CN" lang="zh-CN">中文</a>
@@ -633,7 +634,7 @@
             <li><a href="https://github.com/chanke17/KuroCat/issues" target="_blank" rel="noopener">Report an issue</a></li>
             <li><a href="https://github.com/chanke17/KuroCat/blob/main/LICENSE" target="_blank" rel="noopener">MIT License</a></li>
             <li><a href="https://github.com/chanke17/KuroCat/blob/main/docs/CODE_SIGNING_POLICY.md" target="_blank" rel="noopener">Code signing policy</a></li>
-            <li><button type="button" id="openRewardBtn">Buy the author a coffee</button></li>
+            <li><button type="button" id="openRewardBtn" data-open-reward aria-haspopup="dialog" aria-controls="rewardDialog">Buy the author a coffee</button></li>
           </ul>
         </div>
       </div>
@@ -650,16 +651,16 @@
       <button class="modal-x" type="button" id="closeRewardBtn" aria-label="Close"><svg class="i i-xs" aria-hidden="true"><use href="#i-close" /></svg></button>
     </div>
     <p>If KuroCat has kept you company while coding, gaming or drawing, you can support future updates by scanning with WeChat.</p>
-    <img src="../assets/kurocat_reward.jpg" alt="WeChat tip QR code for the KuroCat author" width="560" height="560" loading="lazy" />
+    <img src="../assets/kurocat_reward.png" alt="WeChat tip QR code for the KuroCat author" width="1037" height="1037" loading="lazy" />
     <p class="modal-foot">KuroCat is free forever and MIT open source. Thank you for every kind gesture.</p>
   </dialog>
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
   <script>window.KURO_I18N = {"dl_for": "Download for {os}", "os_mac": "macOS", "os_win": "Windows", "os_linux": "Linux", "copied": "SHA-256 copied", "copy_fail": "Copy failed, please select it manually", "float_on": "Let it follow you", "float_off": "Bring it back", "cap_desk": "Type, shake the mouse, or press and drag the cat", "cap_type": "Hold 3 keys for a back foot, 4 for the tail", "cap_hunt": "Shake the mouse fast to trigger hunting eyes", "cap_pet": "Stroke its head with the cursor, or press and drag", "cap_sleep": "zZ… frame rate drops once it is asleep", "cap_obs": "Green-screen mode: key out #00FF00 in your streaming app", "typed_try": "meow meow, hello there", "your_os": "Your system", "kb_mods": {"mac": ["control", "option", "cmd"], "other": ["Ctrl", "Alt", "Win"]}, "mode_gamepad_d": "Xbox, PlayStation and Switch layouts; every press pops up a badge", "mode_tablet_d": "A tablet pen switches it to a pen grip automatically", "mode_music_d": "Headphones go on by themselves while music plays, notes drift to the beat"};</script>
-  <script src="../pet/spec.js?v=096c2a3026"></script>
-  <script src="../pet/renderer.js?v=096c2a3026"></script>
-  <script src="../pet/web-pet.js?v=096c2a3026"></script>
-  <script src="../site.js?v=096c2a3026" defer></script>
+  <script src="../pet/spec.js?v=support-20261201"></script>
+  <script src="../pet/renderer.js?v=support-20261201"></script>
+  <script src="../pet/web-pet.js?v=support-20261201"></script>
+  <script src="../site.js?v=support-20261201" defer></script>
 </body>
 </html>

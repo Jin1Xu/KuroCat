@@ -9,6 +9,7 @@ Outputs:
   linux/kurocat.svg                       Linux desktop / hicolor icon
   homepage/assets/favicon.svg, favicon-48.png, favicon-192.png,
   homepage/assets/apple-touch-icon.png, homepage/favicon.ico
+  homepage/assets/og-cover.png (zh) / og-cover-en.png  1200x630 share cards (hero.py og mode)
 
 Rasterising needs Pillow and a headless Chromium (chromium / google-chrome).
 Usage: python3 scripts/gen-icons.py
@@ -33,7 +34,8 @@ def write(rel, text):
     return path
 
 
-def rasterise(svg_text, size, out_png):
+def rasterise(svg_text, size, out_png, height=None):
+    height = height or size
     browser = shutil.which("chromium") or shutil.which("google-chrome") or shutil.which("chrome")
     if not browser:
         sys.exit("gen-icons: Chromium is required to rasterise the SVG")
@@ -44,10 +46,10 @@ def rasterise(svg_text, size, out_png):
             f.write(svg_text)
         with open(html, "w", encoding="utf-8") as f:
             f.write(f"<html><body style='margin:0;background:transparent'>"
-                    f"<img src='icon.svg' style='width:{size}px;height:{size}px;display:block'></body></html>")
+                    f"<img src='icon.svg' style='width:{size}px;height:{height}px;display:block'></body></html>")
         subprocess.run([browser, "--headless=new", "--no-sandbox", "--disable-gpu", "--hide-scrollbars",
                         "--allow-file-access-from-files", "--force-device-scale-factor=1",
-                        "--default-background-color=00000000", f"--window-size={size},{size}",
+                        "--default-background-color=00000000", f"--window-size={size},{height}",
                         f"--screenshot={out_png}", f"file://{html}"],
                        check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
@@ -74,6 +76,16 @@ def main():
         for name, size in (("favicon-48.png", 48), ("favicon-192.png", 192), ("apple-touch-icon.png", 180)):
             full_im.resize((size, size), Image.LANCZOS).save(os.path.join(ROOT, "homepage", "assets", name))
         full_im.save(os.path.join(ROOT, "homepage", "favicon.ico"), sizes=[(16, 16), (32, 32), (48, 48)])
+
+        hero = os.path.join(ROOT, "assets", "readme", "source", "hero.py")
+        for lang, name in (("zh", "og-cover.png"), ("en", "og-cover-en.png")):
+            og_svg = os.path.join(tmp, f"og-{lang}.svg")
+            subprocess.run([sys.executable, hero, lang, og_svg, "og"], check=True)
+            with open(og_svg, encoding="utf-8") as f:
+                og_text = f.read()
+            og_png = os.path.join(tmp, f"og-{lang}.png")
+            rasterise(og_text, 1200, og_png, 630)
+            Image.open(og_png).convert("RGB").save(os.path.join(ROOT, "homepage", "assets", name), optimize=True)
     print("gen-icons: done")
 
 

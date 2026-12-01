@@ -98,6 +98,7 @@
         <nav class="nav-pills" aria-label="{{nav_aria}}">
           <a class="pill pill-cream" href="#skins">{{nav_skins}}</a>
           <a class="pill pill-ink" href="https://workshop.kurocat.cc/" target="_blank" rel="noopener">{{nav_workshop}}</a>
+          <button class="pill pill-cream" type="button" data-open-reward aria-haspopup="dialog" aria-controls="rewardDialog">{{nav_reward}}</button>
         </nav>
         <div class="nav-end">
           <a class="pill pill-cream pill-lang" href="{{lang_href}}" hreflang="{{lang_alt}}" lang="{{lang_alt}}">{{lang_label}}</a>
@@ -356,7 +357,7 @@
             <li><a href="https://github.com/chanke17/KuroCat/issues" target="_blank" rel="noopener">{{foot_issue}}</a></li>
             <li><a href="https://github.com/chanke17/KuroCat/blob/main/LICENSE" target="_blank" rel="noopener">{{foot_license}}</a></li>
             <li><a href="https://github.com/chanke17/KuroCat/blob/main/docs/CODE_SIGNING_POLICY.md" target="_blank" rel="noopener">{{foot_signing}}</a></li>
-            <li><button type="button" id="openRewardBtn">{{foot_reward}}</button></li>
+            <li><button type="button" id="openRewardBtn" data-open-reward aria-haspopup="dialog" aria-controls="rewardDialog">{{foot_reward}}</button></li>
           </ul>
         </div>
       </div>
@@ -373,7 +374,7 @@
       <button class="modal-x" type="button" id="closeRewardBtn" aria-label="{{close_aria}}"><svg class="i i-xs" aria-hidden="true"><use href="#i-close" /></svg></button>
     </div>
     <p>{{rw_d}}</p>
-    <img src="{{base}}assets/kurocat_reward.jpg" alt="{{rw_alt}}" width="560" height="560" loading="lazy" />
+    <img src="{{base}}assets/kurocat_reward.png" alt="{{rw_alt}}" width="1037" height="1037" loading="lazy" />
     <p class="modal-foot">{{rw_f}}</p>
   </dialog>
 

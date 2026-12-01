@@ -126,6 +126,9 @@ jobs:
       - name: Test self-updater verification (shared/UpdateVerify.hpp)
         run: c++ -std=c++17 -O2 -Wall -Wextra -I shared tests/update-verify/update_verify_test.cpp -o "$RUNNER_TEMP/update_verify_test" && "$RUNNER_TEMP/update_verify_test"
 
+      - name: Test keyboard sound synthesis (shared/KeySound.hpp)
+        run: c++ -std=c++17 -O2 -Wall -Wextra -I shared tests/key-sound/key_sound_test.cpp -o "$RUNNER_TEMP/key_sound_test" && "$RUNNER_TEMP/key_sound_test"
+
       # macOS remembers Input Monitoring permission by code signature. Signing every release with the
       # same certificate (created once by scripts/create-macos-signing-cert.sh) keeps the permission
       # across updates; ad-hoc builds force users to re-grant it after every update.

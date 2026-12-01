@@ -12,7 +12,7 @@ g++ -std=c++17 -O2 -Wall -Wextra \
     "$ROOT/../shared/CodexQuota.cpp" \
     -o "$OUT" \
     $(pkg-config --cflags --libs gtk+-3.0 cairo x11 xi) \
-    -lpthread
+    -lpthread -ldl
 
 strip "$OUT" || true
 

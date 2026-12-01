@@ -122,14 +122,23 @@ public:
 
     void insert(uint64_t key, cairo_surface_t* surf) {
         if (!surf) return;
-        if (cache_.size() >= 48) clear();
         auto it = cache_.find(key);
         if (it != cache_.end()) {
             if (it->second) cairo_surface_destroy(it->second);
             it->second = surf;
-        } else {
-            cache_.emplace(key, surf);
+            return;
         }
+        while (cache_.size() >= 256 && !fifo_.empty()) {
+            uint64_t evictKey = fifo_.front();
+            fifo_.erase(fifo_.begin());
+            auto eit = cache_.find(evictKey);
+            if (eit != cache_.end()) {
+                if (eit->second) cairo_surface_destroy(eit->second);
+                cache_.erase(eit);
+            }
+        }
+        cache_.emplace(key, surf);
+        fifo_.push_back(key);
     }
 
     ~BakedSurfaceCache() { clear(); }
@@ -140,11 +149,13 @@ private:
             if (kv.second) cairo_surface_destroy(kv.second);
         }
         cache_.clear();
+        fifo_.clear();
     }
     std::unordered_map<uint64_t, cairo_surface_t*> cache_;
+    std::vector<uint64_t> fifo_;
 };
 
-inline uint64_t hashSkinPartKey(const std::string& skinId, uint64_t partTag, size_t count, double pixelScale) {
+inline uint64_t hashSkinPartKey(const std::string& skinId, uint64_t partTag, size_t count, double pixelScale, uint64_t poseHash = 0) {
     uint64_t h = 14695981039346656037ULL;
     auto mix = [&](uint64_t v) {
         h ^= v;
@@ -154,6 +165,7 @@ inline uint64_t hashSkinPartKey(const std::string& skinId, uint64_t partTag, siz
     mix(partTag);
     mix((uint64_t)count);
     mix((uint64_t)std::llround(pixelScale * 100.0));
+    mix(poseHash);
     return h;
 }
 } // namespace detail
@@ -1626,12 +1638,31 @@ private:
         }
     }
 
+    // MARK: - Mechanical keycap geometry & shading (same numbers on macOS / Windows / Linux)
+    // Insets of the keycap top face inside its footprint, in keyboard quad units (su / sv).
+    struct KeycapInset { float side, top, bottom; };
+    static KeycapInset keycapInset(float press) {
+        // Resting: 0.5 px back, ~2 px front wall. Fully pressed the top travels ~1.4 px down.
+        const float travel = std::clamp(press, 0.0f, 1.0f) * 0.032f;
+        return { 0.0042f, 0.012f + travel, 0.046f - travel };
+    }
+    struct KeycapShades { RGBA top, skirt; double highlight; };
+    static KeycapShades keycapShades(RGBA fill) {
+        const double lum = 0.2126 * fill.r + 0.7152 * fill.g + 0.0722 * fill.b;
+        const bool dark = lum < 0.45;
+        // Dark caps get a slightly lifted top so the step stays visible.
+        RGBA top = dark ? blend(fill, {1.0, 1.0, 1.0, fill.a}, 0.10f) : fill;
+        RGBA skirt = blend(fill, {0.0, 0.0, 0.0, fill.a}, dark ? 0.30f : 0.24f);
+        top.a = skirt.a = fill.a;
+        return { top, skirt, dark ? 0.16 : 0.55 };
+    }
+
     static void drawKeyboard(cairo_t* cr, const CatPhysics& physics, const KeyboardSkinSpec& kbSkin, EyeColorTheme eyeTheme, bool showLegends, bool marquee, bool flipped = false) {
         Pt tl = KeyboardLayout::screenQuadPoint(-0.012f, -0.04f);
         Pt tr = KeyboardLayout::screenQuadPoint(1.012f, -0.04f);
         Pt bl = KeyboardLayout::screenQuadPoint(-0.016f, 1.04f);
         Pt br = KeyboardLayout::screenQuadPoint(1.016f, 1.04f);
-        constexpr float depth = 4.5f;
+        constexpr float depth = 6.0f;  // deeper case reads as a chunky mechanical board
 
         drawQuadPath(cr, {tl.x, tl.y + depth + 2}, {tr.x, tr.y + depth + 2},
                          {br.x, br.y + depth + 3}, {bl.x, bl.y + depth + 3});
@@ -1708,19 +1739,25 @@ private:
             float sv0 = (1.0f - (cap.row + 1) / 5.0f) + padV;
             float sv1 = (1.0f - cap.row / 5.0f) - padV;
 
-            float dy = glow * 1.9f;
-            Pt kTL = KeyboardLayout::screenQuadPoint(su0, sv0); kTL.y += dy;
-            Pt kTR = KeyboardLayout::screenQuadPoint(su1, sv0); kTR.y += dy;
-            Pt kBR = KeyboardLayout::screenQuadPoint(su1, sv1); kBR.y += dy;
-            Pt kBL = KeyboardLayout::screenQuadPoint(su0, sv1); kBL.y += dy;
+            // Mechanical keycap: the footprint is the darker skirt (side walls); the top face
+            // sits inset on it with a taller front wall, and sinks into the skirt when pressed.
+            const KeycapInset ki = keycapInset(glow);
+            Pt fTL = KeyboardLayout::screenQuadPoint(su0, sv0);
+            Pt fTR = KeyboardLayout::screenQuadPoint(su1, sv0);
+            Pt fBR = KeyboardLayout::screenQuadPoint(su1, sv1);
+            Pt fBL = KeyboardLayout::screenQuadPoint(su0, sv1);
+            const float tv0 = sv0 + ki.top, tv1 = sv1 - ki.bottom;
+            Pt kTL = KeyboardLayout::screenQuadPoint(su0 + ki.side, tv0);
+            Pt kTR = KeyboardLayout::screenQuadPoint(su1 - ki.side, tv0);
+            Pt kBR = KeyboardLayout::screenQuadPoint(su1 - ki.side, tv1);
+            Pt kBL = KeyboardLayout::screenQuadPoint(su0 + ki.side, tv1);
 
             // Where this keycap sits along the marquee axis, and how bright the comet makes it.
-            double kcx = (kTL.x + kTR.x + kBR.x + kBL.x) * 0.25;
-            double kcy = (kTL.y + kTR.y + kBR.y + kBL.y) * 0.25;
+            double kcx = (fTL.x + fTR.x + fBR.x + fBL.x) * 0.25;
+            double kcy = (fTL.y + fTR.y + fBR.y + fBL.y) * 0.25;
             float kt = std::clamp((float)(((kcx - tl.x) * bandDx + (kcy - tl.y) * bandDy) / bandLen2), 0.0f, 1.0f);
             float mq = mqWave(kt);
 
-            drawQuadPath(cr, kTL, kTR, kBR, kBL);
             RGBA fill = cap.isAmberAccent ? accentCol : keyCol;
             if (mq > 0.015f) {
                 // Head of the comet reads hot (near white), the trailing keys stay saturated.
@@ -1728,8 +1765,10 @@ private:
                 fill = blend(fill, lit, std::min(0.9f, mq * 0.88f));
             }
             if (glow > 0.02f) fill = blend(fill, glowCol, glow * 0.55);
+            const KeycapShades shades = keycapShades(fill);
 
-            setCol(cr, fill);
+            drawQuadPath(cr, fTL, fTR, fBR, fBL);
+            setCol(cr, shades.skirt);
             cairo_fill_preserve(cr);
             if (mq > 0.10f) {
                 cairo_set_source_rgba(cr, mqCol.r, mqCol.g, mqCol.b, std::min(0.84f, mq * 0.84f));
@@ -1738,6 +1777,16 @@ private:
                 setCol(cr, borderCol);
                 cairo_set_line_width(cr, 0.65);
             }
+            cairo_stroke(cr);
+
+            drawQuadPath(cr, kTL, kTR, kBR, kBL);
+            setCol(cr, shades.top);
+            cairo_fill(cr);
+            // Light catching the back edge of the top face.
+            cairo_move_to(cr, kTL.x + 0.4, kTL.y + 0.35);
+            cairo_line_to(cr, kTR.x - 0.4, kTR.y + 0.35);
+            cairo_set_source_rgba(cr, 1.0, 1.0, 1.0, shades.highlight);
+            cairo_set_line_width(cr, 0.55);
             cairo_stroke(cr);
 
             // Under-key bloom where the beam is hottest, so the light spills between caps.
@@ -1766,9 +1815,9 @@ private:
                         // The spacebar sits right under the cat: its legs hide the middle, and an
                         // unlabeled visible end looked like an odd blank patch beside the cat.
                         // Label the end that stays visible instead.
-                        Pt sp = KeyboardLayout::screenQuadPoint(su0 + (su1 - su0) * 0.82f, (sv0 + sv1) * 0.5f);
+                        Pt sp = KeyboardLayout::screenQuadPoint(su0 + (su1 - su0) * 0.82f, (tv0 + tv1) * 0.5f);
                         cx = sp.x;
-                        cy = sp.y + dy;
+                        cy = sp.y;
                     }
                     if (cap.isAmberAccent) {
                         if (kbSkin.accent.luminance() >= 0.45) {
@@ -2780,8 +2829,18 @@ private:
                 cairo_paint(cr);
                 cairo_restore(cr);
 
-                // 2) Bake Head/Skull regions + marks in local Head space
-                uint64_t headKey = detail::hashSkinPartKey(skin.id, 2, skin.marks.size() + skin.regions.size(), bakeScale);
+                // 2) Bake Head/Skull regions + marks in local Head space (quantized head pose so stripes follow head turn/nod/tilt)
+                uint64_t headPoseHash = 14695981039346656037ULL;
+                auto mixPose = [&](uint64_t v) {
+                    headPoseHash ^= v;
+                    headPoseHash *= 1099511628211ULL;
+                };
+                mixPose((uint64_t)std::llround(yaw * 40.0));
+                mixPose((uint64_t)std::llround(pitch * 40.0));
+                mixPose((uint64_t)std::llround(hTilt * 40.0));
+                mixPose((uint64_t)std::llround(hs * 100.0));
+                mixPose(skin.headSurface == SkinHeadSurface::Dome ? 1ULL : 0ULL);
+                uint64_t headKey = detail::hashSkinPartKey(skin.id, 2, skin.marks.size() + skin.regions.size(), bakeScale, headPoseHash);
                 cairo_surface_t* headSurf = detail::BakedSurfaceCache::instance().find(headKey);
                 const int hw = (int)std::ceil(240.0 * bakeScale);
                 const int hh = (int)std::ceil(240.0 * bakeScale);

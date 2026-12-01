@@ -159,6 +159,22 @@ final class CatSettings {
     var marqueeMode: KeyboardMarqueeMode {
         didSet { UserDefaults.standard.set(marqueeMode.rawValue, forKey: "KuroCat.MarqueeMode") }
     }
+    /// Optional mechanical keyboard sound: 0 = off, 1 = linear, 2 = tactile, 3 = clicky.
+    var keySoundProfile: Int {
+        didSet { UserDefaults.standard.set(keySoundProfile, forKey: "KuroCat.KeySoundProfile") }
+    }
+    /// Keyboard sound volume, 0...100.
+    var keySoundVolume: Int {
+        didSet { UserDefaults.standard.set(keySoundVolume, forKey: "KuroCat.KeySoundVolume") }
+    }
+    /// Cozy cat purring sound: 0 = off, 1 = pet/sleep (default), 2 = always ambient white noise (stops on anger/dizzy).
+    var purrMode: Int {
+        didSet { UserDefaults.standard.set(purrMode, forKey: "KuroCat.PurrMode") }
+    }
+    /// Cat purr volume, 0...100.
+    var purrVolume: Int {
+        didSet { UserDefaults.standard.set(purrVolume, forKey: "KuroCat.PurrVolume") }
+    }
     /// 换肤时的动画：新猫从左侧滑入 → 两只猫顶头 → 旧猫从右侧滑出
     var skinSwapAnimation: Bool {
         didSet { UserDefaults.standard.set(skinSwapAnimation, forKey: "KuroCat.SkinSwapAnimation") }
@@ -196,6 +212,10 @@ final class CatSettings {
     /// 0 = Auto-detect graphics tablet/stylus, 1 = Always show tablet, 2 = Always show mouse
     var tabletMode: Int {
         didSet { UserDefaults.standard.set(tabletMode, forKey: "KuroCat.TabletMode") }
+    }
+    /// 0 = Auto (trackpad when a trackpad is present and no mouse is), 1 = Always show trackpad, 2 = Always show mouse
+    var trackpadMode: Int {
+        didSet { UserDefaults.standard.set(trackpadMode, forKey: "KuroCat.TrackpadMode") }
     }
     var flipHorizontal: Bool {
         didSet { UserDefaults.standard.set(flipHorizontal, forKey: "KuroCat.FlipHorizontal") }
@@ -313,6 +333,10 @@ final class CatSettings {
         tailEasterEgg = d.object(forKey: "KuroCat.TailEasterEgg") as? Bool ?? true
         keyboardMarquee = d.object(forKey: "KuroCat.KeyboardMarquee") as? Bool ?? true
         marqueeMode = KeyboardMarqueeMode(rawValue: d.object(forKey: "KuroCat.MarqueeMode") as? Int ?? 3) ?? .all
+        keySoundProfile = max(0, min(4, d.object(forKey: "KuroCat.KeySoundProfile") as? Int ?? 0))
+        keySoundVolume = max(0, min(100, d.object(forKey: "KuroCat.KeySoundVolume") as? Int ?? 60))
+        purrMode = max(0, min(2, d.object(forKey: "KuroCat.PurrMode") as? Int ?? 1))
+        purrVolume = max(0, min(100, d.object(forKey: "KuroCat.PurrVolume") as? Int ?? 55))
         skinSwapAnimation = d.object(forKey: "KuroCat.SkinSwapAnimation") as? Bool ?? true
         levelKeyboard = d.object(forKey: "KuroCat.LevelKeyboard") as? Bool ?? true
         KeyboardLayout.levelKeyboard = levelKeyboard
@@ -323,6 +347,7 @@ final class CatSettings {
         suppressAutoUpdatePrompt = d.object(forKey: "KuroCat.SuppressAutoUpdatePrompt") as? Bool ?? false
         lastSeenChangelogVersion = d.string(forKey: "KuroCat.LastSeenChangelogVersion") ?? ""
         tabletMode = d.object(forKey: "KuroCat.TabletMode") as? Int ?? 0
+        trackpadMode = d.object(forKey: "KuroCat.TrackpadMode") as? Int ?? 0
         flipHorizontal = d.object(forKey: "KuroCat.FlipHorizontal") as? Bool ?? false
         rotationDeg = CGFloat(d.object(forKey: "KuroCat.RotationDeg") as? Double ?? 0.0)
         whiteOutline = d.object(forKey: "KuroCat.WhiteOutline") as? Bool ?? true
@@ -689,6 +714,33 @@ final class CatPhysics {
     var tabletPenPress = Spring1D(0)
     var tabletPenTilt = Spring1D(0)
     var tabletTrail: [TabletStrokePoint] = []
+
+    // Trackpad (replaces the mouse while a trackpad is in use; the keyboard stays)
+    /// u = 0…1 across the pad, v = 0…1 from its back edge to its front edge. The whole pad is
+    /// tilted clockwise so it sits angled the way the mouse did.
+    static func trackpadQuadPoint(u: CGFloat, v: CGFloat) -> CGPoint {
+        let tl = CGPoint(x: 19, y: 236), tr = CGPoint(x: 96, y: 241)
+        let bl = CGPoint(x: 13, y: 283), br = CGPoint(x: 92, y: 289)
+        let topX = tl.x + (tr.x - tl.x) * u
+        let topY = tl.y + (tr.y - tl.y) * u
+        let botX = bl.x + (br.x - bl.x) * u
+        let botY = bl.y + (br.y - bl.y) * u
+        let p = CGPoint(x: topX + (botX - topX) * v, y: topY + (botY - topY) * v)
+        let center = CGPoint(x: (tl.x + tr.x + bl.x + br.x) / 4, y: (tl.y + tr.y + bl.y + br.y) / 4)
+        let dx = p.x - center.x, dy = p.y - center.y
+        let tilt = 15 * CGFloat.pi / 180
+        return CGPoint(x: center.x + dx * cos(tilt) - dy * sin(tilt),
+                       y: center.y + dx * sin(tilt) + dy * cos(tilt))
+    }
+    /// Where a pointer position lands on the glass. Both inputs are 0…1 across the screen, y measured from
+    /// the top. The pad is the cat's, seen from across the desk like the keyboard: screen right is the pad's
+    /// left and the top of the screen is its near edge.
+    static func trackpadTouch(screenX: CGFloat, fromTop: CGFloat) -> CGPoint {
+        trackpadQuadPoint(u: 0.88 - screenX * 0.76, v: 0.86 - fromTop * 0.72)
+    }
+    private(set) var isTrackpadActive = false
+    /// Where the pointer is on the glass: the touch point the paw follows.
+    var trackpadNib = Spring2D(CGPoint(x: 55, y: 262))
     private(set) var scruffStartedHoldingPen = false
     private(set) var scruffPenStartNib = CGPoint(x: 60, y: 261)
     private(set) var scruffPenStartAngle: CGFloat = -2.45
@@ -1453,6 +1505,19 @@ final class CatPhysics {
         let isDouniTyping = activeSkin.typingStyle == .douni
         let isDouniSkin = activeSkin.renderStyle == .douni
         let usesDouniDesk = isDouniSkin || activeSkin.renderStyle == .beagle
+
+        // Trackpad mode: the pointer device becomes a trackpad while the keyboard stays (a tablet wins over it)
+        let pMode = CatSettings.shared.trackpadMode
+        isTrackpadActive = !isTabletActive && !usesDouniDesk && ((pMode == 1) || (pMode == 0 && engine.isTrackpadConnected))
+        if isTrackpadActive {
+            // The touch point mirrors where the pointer is on screen, so the paw tracks the user's finger
+            let screenFrame = engine.screenFrame(containing: curMouseLoc)
+            let nx = max(0, min(1, (curMouseLoc.x - screenFrame.minX) / max(1, screenFrame.width)))
+            let mappedNx = flipped ? (1.0 - nx) : nx
+            let ny = max(0, min(1, 1.0 - (curMouseLoc.y - screenFrame.minY) / max(1, screenFrame.height)))
+            trackpadNib.target = CatPhysics.trackpadTouch(screenX: mappedNx, fromTop: ny)
+            trackpadNib.step(dt: dt, stiffness: 220, damping: 24)
+        }
         if isDouniTyping {
             douniSlapTimer = max(0, douniSlapTimer - dt)
             let leftHeldNow = activeKeys.contains { $0.prefersLeftPaw }
@@ -1549,6 +1614,8 @@ final class CatPhysics {
                         if tabletTrail.count > 28 { tabletTrail.removeFirst() }
                     }
                 }
+            } else if isTrackpadActive {
+                leftPaw.target = CGPoint(x: trackpadNib.point.x + 2, y: trackpadNib.point.y - 3)
             } else {
                 leftPaw.target = CGPoint(x: liveMouseCenter.x + 2, y: liveMouseCenter.y - 3)
             }

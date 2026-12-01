@@ -62,6 +62,7 @@ KuroCat is a black cat that sits on your desktop in front of a tiny keyboard and
 - **Hunting mode** — shake the mouse fast: pupils dilate into big round boba eyes, the cat crouches and its tail wags faster.
 - **Hind paw & tail** — hold 3 keys and it lifts a hind paw to press the extra one; hold 4 and the tail joins in.
 - **Keyboard marquee** — a comet-like RGB chase light sweeps across the keyboard, faster and longer with more keys held (toggleable).
+- **Mechanical keyboard** — 3D keycaps whose tops sink when pressed, plus optional switch sounds (Linear / Tactile / Clicky, off by default) with a volume control in **Settings → Interaction**.
 - **Petting & sleep** — stroke its head for happy closed eyes `— —` and shimmer particles; leave it idle and it dozes off with floating `z`s.
 - **Click-through** — transparent areas pass clicks through; **Full Click-Through** for competitive gaming, plus Launch at Login.
 - **Skins & stats** — built-in Classic Black, Siamese, American Shorthair, Orange & White and Brown Mackerel Tabby, plus community `.kurocat` skins and `.kurokb` keyboards. 3 keyboard themes, 6+ eye colors, 5 sizes, a daily keystroke counter and live KPM.
@@ -208,6 +209,12 @@ KuroCat/
 - **Code Signing Policy**: Free code signing provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
   - **Committers & Reviewers**: Project maintainers of `chanke17/KuroCat` (reproducibly built via GitHub Actions).
   - **Approvers**: Repository owner (`chanke17`).
+
+## Support KuroCat
+
+If KuroCat brightens your day, you can support its continued development via WeChat. Thank you!
+
+<img src="homepage/assets/kurocat_reward.png" alt="WeChat appreciation code" width="260" />
 
 ## Star History
 

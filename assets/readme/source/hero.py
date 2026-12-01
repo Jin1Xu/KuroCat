@@ -2,6 +2,9 @@ import os, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 lang = sys.argv[1]  # en | zh | ru   usage: python3 hero.py en ../hero.svg
 out = sys.argv[2]
+# optional 3rd arg "og": full-bleed 1200x630 social card for the website (og:image)
+OG = len(sys.argv) > 3 and sys.argv[3] == "og"
+H, OFF, RX = (630, 105, 0) if OG else (420, 0, 28)
 INK="#16161A"; EYE="#CAF240"; CAP="#F4F2EA"; ORG="#F6B027"; BEZ="#1E1E22"
 SANS="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif"
 MONO="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace"
@@ -21,7 +24,7 @@ T = {
 }[lang]
 o=[]
 a=o.append
-a(f'''<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="420" viewBox="0 0 1200 420" role="img" aria-labelledby="title desc">
+a(f'''<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="{H}" viewBox="0 0 1200 {H}" role="img" aria-labelledby="title desc">
   <title id="title">KuroCat</title>
   <desc id="desc">{T["desc"]}</desc>
   <defs>
@@ -33,10 +36,11 @@ a(f'''<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="420" viewBox=
       <stop offset="0" stop-color="{EYE}" stop-opacity="0.75"/>
       <stop offset="1" stop-color="{EYE}" stop-opacity="0"/>
     </radialGradient>
-    <clipPath id="frame"><rect width="1200" height="420" rx="28"/></clipPath>
+    <clipPath id="frame"><rect width="1200" height="420" rx="{RX}"/></clipPath>
   </defs>
 
-  <rect width="1200" height="420" rx="28" fill="url(#desk)"/>
+  <rect width="1200" height="{H}" rx="{RX}" fill="url(#desk)"/>
+  <g transform="translate(0 {OFF})">
 ''')
 # ---------- title block
 tsize = 112
@@ -117,5 +121,5 @@ for (cx, cy, rot, ch) in ((946, 268, -3, "Fn"), (1104, 286, 6, "F1")):
       <text x="0" y="6" text-anchor="middle" font-size="21" font-weight="700" fill="{catart.INK}">{ch}</text>
     </g>
 ''')
-a('  </g>\n</svg>\n')
+a('  </g>\n  </g>\n</svg>\n')
 open(out,"w").write("".join(o))

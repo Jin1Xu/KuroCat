@@ -28,6 +28,8 @@
 #include "GamepadInput.hpp"
 #include "CatRenderer.hpp"
 #include "SkinLibrary.hpp"
+#include "KeySoundPlayer.hpp"
+#include "../../shared/MusicPlayers.hpp"
 
 #include <sys/stat.h>
 #include <sys/file.h>
@@ -41,7 +43,7 @@
 #include <fcntl.h>
 #include <glib-unix.h>
 
-#define KUROCAT_VERSION_STR "1.6.3"
+#define KUROCAT_VERSION_STR "1.7.1"
 static constexpr const char* APP_VERSION = KUROCAT_VERSION_STR;
 // Other KuroCat builds scan installed binaries for this marker (see readBinaryVersion) to find the
 // newest copy WITHOUT executing it. Always derived from KUROCAT_VERSION_STR.
@@ -77,6 +79,7 @@ struct LinuxApp {
 
     CatSettings settings;
     InputEngine input;
+    KeySoundPlayer keySound;
     CatPhysics physics;
     LinuxGamepadInput gamepadInput;
     GtkWidget* gamepadPrompt = nullptr;
@@ -115,6 +118,10 @@ struct LinuxApp {
     GtkWidget* setMouseBadgesChk = nullptr;
     GtkWidget* setLegendsChk = nullptr;
     GtkWidget* setMarqueeChk = nullptr;
+    GtkWidget* setKeySoundCombo = nullptr;
+    GtkWidget* setKeySoundVolume = nullptr;
+    GtkWidget* setPurrCombo = nullptr;
+    GtkWidget* setPurrVolume = nullptr;
     GtkWidget* setSkinSwapChk = nullptr;
     GtkWidget* setGamepadCombo = nullptr;
     GtkWidget* setLevelKeyboardChk = nullptr;
@@ -1839,6 +1846,16 @@ static void refreshSettingsWindow(LinuxApp& app) {
     setChk(app.setMouseBadgesChk, app.settings.showMouseBadges);
     setChk(app.setLegendsChk, app.settings.showKeyLegends);
     setChk(app.setMarqueeChk, app.settings.keyboardMarquee);
+    if (app.setKeySoundCombo) gtk_combo_box_set_active(GTK_COMBO_BOX(app.setKeySoundCombo), app.settings.keySoundProfile);
+    if (app.setKeySoundVolume) {
+        gtk_range_set_value(GTK_RANGE(app.setKeySoundVolume), app.settings.keySoundVolume);
+        gtk_widget_set_sensitive(app.setKeySoundVolume, app.settings.keySoundProfile != 0);
+    }
+    if (app.setPurrCombo) gtk_combo_box_set_active(GTK_COMBO_BOX(app.setPurrCombo), app.settings.purrMode);
+    if (app.setPurrVolume) {
+        gtk_range_set_value(GTK_RANGE(app.setPurrVolume), app.settings.purrVolume);
+        gtk_widget_set_sensitive(app.setPurrVolume, app.settings.purrMode != 0);
+    }
     setChk(app.setSkinSwapChk, app.settings.skinSwapAnimation);
     if (app.setGamepadCombo) gtk_combo_box_set_active(GTK_COMBO_BOX(app.setGamepadCombo),app.settings.gamepad.mode);
     setChk(app.setLevelKeyboardChk, app.settings.levelKeyboard);
@@ -1957,6 +1974,8 @@ static void showSettingsWindow() {
         g_app->setFlipChk = g_app->setOutlineChk = g_app->setAngerChk = g_app->setPetChk = g_app->setAlwaysHuntChk = nullptr;
         g_app->setGamepadCombo = nullptr;
         g_app->setBadgesChk = g_app->setMouseBadgesChk = g_app->setLegendsChk = g_app->setMarqueeChk = g_app->setSkinSwapChk = g_app->setLevelKeyboardChk = g_app->setTypingLimbCombo = nullptr;
+        g_app->setKeySoundCombo = g_app->setKeySoundVolume = nullptr;
+        g_app->setPurrCombo = g_app->setPurrVolume = nullptr;
         g_app->setTabletCombo = g_app->setTopmostChk = g_app->setAutohideChk = g_app->setAutoHeadphonesChk = g_app->setClickThroughChk = nullptr;
         g_app->setAutostartChk = g_app->setHighFpsChk = g_app->setObsCombo = g_app->setObsHideChk = g_app->setLangCombo = nullptr;
     }), nullptr);
@@ -2320,6 +2339,74 @@ static void showSettingsWindow() {
         gtk_grid_attach(GTK_GRID(g), app.setLevelKeyboardChk, 0, r, 1, 1);
         gtk_grid_attach(GTK_GRID(g), app.setSkinSwapChk, 1, r++, 2, 1);
 
+        // Optional mechanical keyboard sounds (off by default) + volume.
+        gtk_grid_attach(GTK_GRID(g), leftLabel(tr("键盘音效", "Keyboard Sound", "Звук клавиатуры")), 0, r, 1, 1);
+        app.setKeySoundCombo = gtk_combo_box_text_new();
+        gtk_widget_set_hexpand(app.setKeySoundCombo, TRUE);
+        gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(app.setKeySoundCombo), tr("关闭", "Off", "Выкл."));
+        gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(app.setKeySoundCombo), tr("红轴（线性 · 沉稳）", "Linear (Red Switch)", "Линейные (красные)"));
+        gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(app.setKeySoundCombo), tr("茶轴（段落 · 温润）", "Tactile (Brown Switch)", "Тактильные (коричневые)"));
+        gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(app.setKeySoundCombo), tr("青轴（清脆 · 咔哒）", "Clicky (Blue Switch)", "Кликающие (синие)"));
+        gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(app.setKeySoundCombo), tr("麻将音（厚润 · 咯哒）", "Mahjong (Marbly Thock)", "Маджонг (гулкий клик)"));
+        g_signal_connect(app.setKeySoundCombo, "changed", G_CALLBACK(+[](GtkComboBox* cb, gpointer) {
+            if (g_app->settingsUpdating) return;
+            g_app->settings.keySoundProfile = std::clamp((int)gtk_combo_box_get_active(cb), 0, 4);
+            g_app->settings.save();
+            g_app->keySound.configure(g_app->settings.keySoundProfile, g_app->settings.keySoundVolume);
+            g_app->keySound.preview();
+            if (g_app->setKeySoundVolume) gtk_widget_set_sensitive(g_app->setKeySoundVolume, g_app->settings.keySoundProfile != 0);
+        }), nullptr);
+        gtk_grid_attach(GTK_GRID(g), app.setKeySoundCombo, 1, r++, 2, 1);
+
+        gtk_grid_attach(GTK_GRID(g), leftLabel(tr("音效音量", "Sound Volume", "Громкость звука")), 0, r, 1, 1);
+        app.setKeySoundVolume = gtk_scale_new_with_range(GTK_ORIENTATION_HORIZONTAL, 0, 100, 5);
+        gtk_scale_set_value_pos(GTK_SCALE(app.setKeySoundVolume), GTK_POS_RIGHT);
+        gtk_widget_set_hexpand(app.setKeySoundVolume, TRUE);
+        g_signal_connect(app.setKeySoundVolume, "value-changed", G_CALLBACK(+[](GtkRange* range, gpointer) {
+            if (g_app->settingsUpdating) return;
+            g_app->settings.keySoundVolume = std::clamp((int)std::lround(gtk_range_get_value(range)), 0, 100);
+            g_app->settings.save();
+            g_app->keySound.configure(g_app->settings.keySoundProfile, g_app->settings.keySoundVolume);
+        }), nullptr);
+        // Preview once the user lets go of the slider, not on every step.
+        g_signal_connect(app.setKeySoundVolume, "button-release-event", G_CALLBACK(+[](GtkWidget*, GdkEvent*, gpointer) -> gboolean {
+            g_app->keySound.preview();
+            return FALSE;
+        }), nullptr);
+        gtk_grid_attach(GTK_GRID(g), app.setKeySoundVolume, 1, r++, 2, 1);
+
+        gtk_grid_attach(GTK_GRID(g), leftLabel(tr("呼噜声", "Cat Purring", "Мурлыканье")), 0, r, 1, 1);
+        app.setPurrCombo = gtk_combo_box_text_new();
+        gtk_widget_set_hexpand(app.setPurrCombo, TRUE);
+        gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(app.setPurrCombo), tr("关闭", "Off", "Выкл."));
+        gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(app.setPurrCombo), tr("摸头与睡觉（默认）", "Pet & Sleep (Default)", "Поглаживание и сон"));
+        gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(app.setPurrCombo), tr("常驻白噪音（生气/眩晕停止）", "Always White Noise", "Постоянное (белый шум)"));
+        g_signal_connect(app.setPurrCombo, "changed", G_CALLBACK(+[](GtkComboBox* cb, gpointer) {
+            if (g_app->settingsUpdating) return;
+            g_app->settings.purrMode = std::clamp((int)gtk_combo_box_get_active(cb), 0, 2);
+            g_app->settings.save();
+            g_app->keySound.configurePurr(g_app->settings.purrMode, g_app->settings.purrVolume);
+            g_app->keySound.previewPurr();
+            if (g_app->setPurrVolume) gtk_widget_set_sensitive(g_app->setPurrVolume, g_app->settings.purrMode != 0);
+        }), nullptr);
+        gtk_grid_attach(GTK_GRID(g), app.setPurrCombo, 1, r++, 2, 1);
+
+        gtk_grid_attach(GTK_GRID(g), leftLabel(tr("呼噜音量", "Purr Volume", "Громкость мурлыканья")), 0, r, 1, 1);
+        app.setPurrVolume = gtk_scale_new_with_range(GTK_ORIENTATION_HORIZONTAL, 0, 100, 5);
+        gtk_scale_set_value_pos(GTK_SCALE(app.setPurrVolume), GTK_POS_RIGHT);
+        gtk_widget_set_hexpand(app.setPurrVolume, TRUE);
+        g_signal_connect(app.setPurrVolume, "value-changed", G_CALLBACK(+[](GtkRange* range, gpointer) {
+            if (g_app->settingsUpdating) return;
+            g_app->settings.purrVolume = std::clamp((int)std::lround(gtk_range_get_value(range)), 0, 100);
+            g_app->settings.save();
+            g_app->keySound.configurePurr(g_app->settings.purrMode, g_app->settings.purrVolume);
+        }), nullptr);
+        g_signal_connect(app.setPurrVolume, "button-release-event", G_CALLBACK(+[](GtkWidget*, GdkEvent*, gpointer) -> gboolean {
+            g_app->keySound.previewPurr();
+            return FALSE;
+        }), nullptr);
+        gtk_grid_attach(GTK_GRID(g), app.setPurrVolume, 1, r++, 2, 1);
+
         gtk_grid_attach(GTK_GRID(g), leftLabel(tr("多键打字方式", "Multi-Key Typing", "Набор несколькими клавишами")), 0, r, 1, 1);
         app.setTypingLimbCombo = gtk_combo_box_text_new();
         gtk_widget_set_hexpand(app.setTypingLimbCombo, TRUE);
@@ -2522,18 +2609,15 @@ static void showChangelogDialog() {
     auto tr = [&](const char* zh, const char* eng, const char* ru) -> const char* { return kuro_i18n::pick(lang, zh, eng, ru); };
     std::string heading = std::string(tr("✨ KuroCat v", "✨ What's New in KuroCat v", "✨ Что нового в KuroCat v")) + APP_VERSION + (lang == kuro_i18n::LANG_ZH ? " 更新日志" : "");
     std::string body = tr(
-        "• 全皮肤手柄模式：除小豆泥、大比格两款特殊造型外，所有内置猫及导入皮肤现均支持手柄模式。缠绕手柄的尾巴复用皮肤自身的底色、渐变、条纹环纹与 v2 贴图，并修正右侧绕至正面的衔接。\n\n"
-        "• Windows 手柄体验修复：首次连接键位选择窗置顶显示不再被后台窗口遮挡；多手柄/虚拟手柄在线时自动锁定当前实际操作的设备，并补充旧版 XInput 与 HID 报告兼容。\n\n"
-        "• 抬手渐变爪套平滑过渡：修复渐变手臂皮肤在抬手或抓鼠标时出现水平分割线的问题，与坐姿及拎起态保持一致。\n\n"
-        "• 比格瞳多姿态细节修正：还原源画左右耳与眼眶方向、拉宽眼距并放大常态头部、补齐睡姿后脚与拎起双后脚，拎起时头部保持稳定且四肢与尾巴围绕根部定点摆动。",
-        "• Gamepad mode for all standard skins: All built-in cats and imported skins (excluding Douni and Beagle) now support gamepad mode. The coiled tail reuses each skin's coat color, gradient, stripes/rings, and v2 tail texture, with a continuous front bridge across the right cheek and bumper.\n\n"
-        "• Windows gamepad fixes: The first-time layout prompt stays topmost so it won't hide behind games or browsers; active input automatically switches between XInput slots and Raw Input HID devices, with legacy XInput and padded HID report compatibility.\n\n"
-        "• Smooth paw-cuff gradients: Fixed the hard horizontal seam when reaching or holding the mouse on gradient-arm skins.\n\n"
-        "• Beagle pose polish: Fixed swapped ears/eyes, widened eye spacing and enlarged sitting head, restored the sleeping hind paw and both lifted hind paws, kept the lifted head steady with root-pivoted limb/tail swings, and added alternating sweat drops when angry.",
-        "• Геймпад для всех обычных скинов: режим геймпада теперь работает на всех встроенных котах и импортированных скинах (кроме особых стилей Douni и Beagle). Обёрнутый вокруг контроллера хвост повторяет окрас, градиент, полосы и v2-текстуру скина, а дуга спереди плавно соединяется с первым витком.\n\n"
-        "• Исправления геймпада на Windows: окно выбора раскладки при первом подключении теперь отображается поверх окон; ввод автоматически переключается на активный XInput-слот или HID-контроллер.\n\n"
-        "• Плавный переход градиента лап: устранена резкая горизонтальная граница при поднятии лапки к мыши на скинах с градиентом.\n\n"
-        "• Доработка поз Бигля: исправлены перепутанные уши и глаза, расширена посадка глаз и увеличена голова, возвращена задняя лапка во сне и обе задние лапки при поднятии с плавным покачиванием от корня."
+        "• 专属音乐软件耳机识别：不再被小猫呼噜声、键盘声或全局 ALSA/PipeWire 占麦误触发戴耳机，仅在白名单音乐播放器通过 MPRIS 播放时戴上耳机。\n\n"
+        "• 键盘音效升级 + 新增「麻将音」：红/茶/青轴改用腔体共振合成并大幅减少白噪感，拉开红轴沉稳与茶轴木质段落差异，设置 → 互动新增「麻将音（厚润 · 咯哒）」。\n\n"
+        "• 音频与渲染修复：修复自定义皮肤头部花纹转头时冻结偏移、ALSA 异常恢复丢音频块、设备临时不可用后永久静音以及呼噜音量为 0 仍占声卡问题。",
+        "• Dedicated Music-Player Headphone Detection: KuroCat's own purr, key sounds, and generic ALSA/PipeWire playback no longer trigger headphones; headphones now require a trusted MPRIS music player with Playing status.\n\n"
+        "• Refined Switch Sounds + New \"Mahjong\" Profile: Damped modal cavity synthesis replaces noisy broadband hiss across Linear / Tactile / Clicky, plus a new \"Mahjong (Marbly Thock)\" switch option.\n\n"
+        "• Audio & Rendering Fixes: Fixed frozen head markings when turning head on custom skins, ALSA recovery frame drops, permanent mute after transient device unavailability, and zero-volume purr holding the audio device.",
+        "• Определение музыкальных плееров: собственное мурлыканье, звук клавиш и фоновые процессы больше не включают наушники — проверяется статус Playing в MPRIS у доверенных плееров.\n\n"
+        "• Улучшенный звук клавиш + «Маджонг»: переработан синтез красных, коричневых и синих свитчей (меньше белого шума) и добавлен профиль «Маджонг (гулкий клик)».\n\n"
+        "• Исправления звука и графики: устранено замирание узоров головы при повороте в пользовательских скинах, потеря кадров ALSA при восстановлении и удержание аудиоустройства при нулевой громкости."
     );
     GtkWidget* dlg = gtk_message_dialog_new(
         nullptr, GTK_DIALOG_DESTROY_WITH_PARENT, GTK_MESSAGE_INFO, GTK_BUTTONS_NONE,
@@ -3086,43 +3170,24 @@ static gboolean onWindowStateEvent(GtkWidget*, GdkEventWindowState* ev, gpointer
     return FALSE;
 }
 
-/// Fast, zero-dependency fallback for browsers & video players that do not expose MPRIS:
-/// checks ALSA/PipeWire playback PCM subdevices (/proc/asound/card*/pcm*p/sub*/status) for RUNNING state.
-static bool isAlsaPlaybackRunning() {
-    DIR* asound = opendir("/proc/asound");
-    if (!asound) return false;
-    bool running = false;
-    struct dirent* cardEnt = nullptr;
-    while (!running && (cardEnt = readdir(asound)) != nullptr) {
-        if (std::strncmp(cardEnt->d_name, "card", 4) != 0) continue;
-        std::string cardPath = std::string("/proc/asound/") + cardEnt->d_name;
-        DIR* cardDir = opendir(cardPath.c_str());
-        if (!cardDir) continue;
-        struct dirent* pcmEnt = nullptr;
-        while (!running && (pcmEnt = readdir(cardDir)) != nullptr) {
-            size_t len = std::strlen(pcmEnt->d_name);
-            // Match playback streams only: pcm*p (excludes capture streams pcm*c)
-            if (len < 5 || std::strncmp(pcmEnt->d_name, "pcm", 3) != 0 || pcmEnt->d_name[len - 1] != 'p') continue;
-            std::string pcmPath = cardPath + "/" + pcmEnt->d_name;
-            DIR* pcmDir = opendir(pcmPath.c_str());
-            if (!pcmDir) continue;
-            struct dirent* subEnt = nullptr;
-            while (!running && (subEnt = readdir(pcmDir)) != nullptr) {
-                if (std::strncmp(subEnt->d_name, "sub", 3) != 0) continue;
-                std::ifstream st(pcmPath + "/" + subEnt->d_name + "/status");
-                std::string line;
-                if (std::getline(st, line) && line.find("RUNNING") != std::string::npos) {
-                    running = true;
-                }
-            }
-            closedir(pcmDir);
-        }
-        closedir(cardDir);
+static std::string readLinuxProcBasename(uint32_t pid) {
+    if (pid == 0) return {};
+    char exePath[PATH_MAX] = {};
+    const std::string linkPath = "/proc/" + std::to_string(pid) + "/exe";
+    const ssize_t n = readlink(linkPath.c_str(), exePath, sizeof(exePath) - 1);
+    if (n > 0) {
+        exePath[n] = '\0';
+        const char* slash = std::strrchr(exePath, '/');
+        return slash ? std::string(slash + 1) : std::string(exePath);
     }
-    closedir(asound);
-    return running;
+    std::ifstream comm("/proc/" + std::to_string(pid) + "/comm");
+    std::string line;
+    if (std::getline(comm, line)) return line;
+    return {};
 }
 
+/// Detect playback strictly from a trusted dedicated music player exposing MPRIS over D-Bus.
+/// Excludes KuroCat itself and never falls back to whole-device ALSA/PipeWire occupancy.
 static bool isMprisMusicPlaying() {
     static GDBusConnection* bus = nullptr;
     if (!bus) {
@@ -3138,6 +3203,7 @@ static bool isMprisMusicPlaying() {
     if (err) { g_error_free(err); return false; }
     if (!namesVar) return false;
 
+    const uint32_t ownPid = static_cast<uint32_t>(getpid());
     bool playing = false;
     GVariantIter* iter = nullptr;
     g_variant_get(namesVar, "(as)", &iter);
@@ -3145,6 +3211,49 @@ static bool isMprisMusicPlaying() {
     while (iter && g_variant_iter_loop(iter, "&s", &name)) {
         if (playing) continue;
         if (!name || std::strncmp(name, "org.mpris.MediaPlayer2.", 23) != 0) continue;
+
+        guint32 ownerPid = 0;
+        {
+            GError* pidErr = nullptr;
+            GVariant* pidVar = g_dbus_connection_call_sync(
+                bus, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
+                "GetConnectionUnixProcessID", g_variant_new("(s)", name),
+                G_VARIANT_TYPE("(u)"), G_DBUS_CALL_FLAGS_NONE, 40, nullptr, &pidErr);
+            if (pidErr) {
+                g_error_free(pidErr);
+            } else if (pidVar) {
+                g_variant_get(pidVar, "(u)", &ownerPid);
+                g_variant_unref(pidVar);
+            }
+        }
+        if (ownerPid != 0 && ownerPid == ownPid) continue;
+
+        std::string desktopEntry;
+        {
+            GError* dErr = nullptr;
+            GVariant* dProp = g_dbus_connection_call_sync(
+                bus, name, "/org/mpris/MediaPlayer2", "org.freedesktop.DBus.Properties", "Get",
+                g_variant_new("(ss)", "org.mpris.MediaPlayer2", "DesktopEntry"),
+                G_VARIANT_TYPE("(v)"), G_DBUS_CALL_FLAGS_NONE, 40, nullptr, &dErr);
+            if (dErr) {
+                g_error_free(dErr);
+            } else if (dProp) {
+                GVariant* inner = nullptr;
+                g_variant_get(dProp, "(v)", &inner);
+                if (inner) {
+                    if (g_variant_is_of_type(inner, G_VARIANT_TYPE_STRING)) {
+                        const gchar* s = g_variant_get_string(inner, nullptr);
+                        if (s) desktopEntry = s;
+                    }
+                    g_variant_unref(inner);
+                }
+                g_variant_unref(dProp);
+            }
+        }
+
+        const std::string procName = readLinuxProcBasename(ownerPid);
+        if (!kuro_music::isTrustedLinuxMprisPlayer(name, desktopEntry, procName)) continue;
+
         GError* pErr = nullptr;
         GVariant* prop = g_dbus_connection_call_sync(
             bus, name, "/org/mpris/MediaPlayer2", "org.freedesktop.DBus.Properties", "Get",
@@ -3177,22 +3286,21 @@ static std::thread g_musicPollerThread;
 static void startMusicPoller() {
     if (g_musicPollerRunning.exchange(true)) return;
     g_musicPollerThread = std::thread([]() {
-        double audioSustainedSince = 0.0;
+        double lastPlayingSeen = 0.0;
         while (g_musicPollerRunning.load()) {
             if (!g_musicCheckEnabled.load()) {
-                audioSustainedSince = 0.0;
+                lastPlayingSeen = 0.0;
                 g_musicPlayingCached.store(false);
             } else {
-                double now = nowSeconds();
+                const double now = nowSeconds();
                 if (isMprisMusicPlaying()) {
-                    audioSustainedSince = now - 2.0;
+                    lastPlayingSeen = now;
                     g_musicPlayingCached.store(true);
-                } else if (isAlsaPlaybackRunning()) {
-                    if (audioSustainedSince == 0.0) audioSustainedSince = now;
-                    g_musicPlayingCached.store((now - audioSustainedSince) >= 1.2);
                 } else {
-                    audioSustainedSince = 0.0;
-                    g_musicPlayingCached.store(false);
+                    const bool wasPlaying = g_musicPlayingCached.load();
+                    if (!wasPlaying || (now - lastPlayingSeen) >= 1.8) {
+                        g_musicPlayingCached.store(false);
+                    }
                 }
             }
             for (int i = 0; i < 9 && g_musicPollerRunning.load(); ++i) {
@@ -3440,6 +3548,12 @@ static gboolean onFrameTick(gpointer) {
         g_app->physics.step(dt / (float)substeps, (float)winX, (float)winY, (float)winW,
                             g_app->input, g_app->settings, curSkin.typingStyle, curSkin.renderStyle, isClassicBuiltIn);
     }
+    g_app->keySound.updatePurrMood(std::max(g_app->physics.petHeadIntensity, g_app->physics.petBodyIntensity),
+                                   g_app->physics.sleepiness,
+                                   g_app->physics.lieIntensity.value,
+                                   g_app->physics.angerIntensity.value,
+                                   g_app->physics.dizzyIntensity.value,
+                                   g_app->physics.scruffDizzyIntensity.value);
     g_app->physics.skinSwap.update(curSkin, dt, g_app->settings.skinSwapAnimation);
     const bool gamepadPoseChanged = wasHoldingGamepad != g_app->physics.holdsGamepad();
     if (gamepadPoseChanged) updateInputShape(*g_app);
@@ -3571,6 +3685,17 @@ static gboolean onWakeSignal(gpointer) {
     return G_SOURCE_CONTINUE;
 }
 
+// Wide keys (space, enter, shift, backspace, caps lock) get the deeper stabilised sound.
+static bool isWideKeySound(PhysicalKey k) {
+    switch (k) {
+    case PhysicalKey::Space: case PhysicalKey::Enter: case PhysicalKey::Backspace:
+    case PhysicalKey::LeftShift: case PhysicalKey::RightShift: case PhysicalKey::CapsLock:
+        return true;
+    default:
+        return false;
+    }
+}
+
 static std::string layoutKeyBadge(PhysicalKey key, uint16_t keycode) {
     if (keyBadgeLabel(key).size() != 1 || keycode < 8 || keycode > 255) return {};
     GdkDisplay* display = gdk_display_get_default();
@@ -3620,6 +3745,8 @@ int main(int argc, char** argv) {
     }
 
     app.settings.load();
+    app.keySound.configure(app.settings.keySoundProfile, app.settings.keySoundVolume);
+    app.keySound.configurePurr(app.settings.purrMode, app.settings.purrVolume);
     SkinLibrary::customDir() = app.settings.customSkinsDir;
     KeyboardLayout::levelKeyboard() = app.settings.levelKeyboard;
     CatSettings::loadStats(app.statsDay, app.input.totalKeystrokesToday, app.physics.totalPetSessions);
@@ -3649,6 +3776,10 @@ int main(int argc, char** argv) {
         }
         auto label = app.settings.showKeyBadges ? layoutKeyBadge(k, keycode) : std::string{};
         app.physics.triggerKeyDown(k, app.settings, activeSkin(app).typingStyle, &app.input, label);
+        app.keySound.keyDown(isWideKeySound(k));
+    };
+    app.input.onKeyUp = [&](PhysicalKey k) {
+        app.keySound.keyUp(isWideKeySound(k));
     };
     app.input.onMouseClick = [&](int btn, bool down) {
         if (down) dismissEditBoxOnOutsideClick(app);

@@ -137,15 +137,13 @@ public:
         for (const auto& e : batch) {
             if (e.isResetKeys) {
                 if (!activeKeys.empty() && (now - lastKeyActivityTime > 0.30)) {
-                    auto prev = activeKeys;
+                    // Stuck-key reset: clear state silently. onKeyUp is reserved for real
+                    // releases (it drives the key-release sound).
                     evdevKeys_.clear();
                     xi2Keys_.clear();
                     activeKeys.clear();
                     keyDownTime_.clear();
                     pressedOrder.clear();
-                    for (PhysicalKey k : prev) {
-                        if (onKeyUp) onKeyUp(k);
-                    }
                 }
             } else if (e.isMouseBtn) {
                 updateMouseButton(e.mouseButton, e.isDown);

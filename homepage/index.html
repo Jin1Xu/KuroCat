@@ -25,7 +25,7 @@
   <meta property="og:image" content="https://kurocat.cc/assets/og-cover.png" />
   <meta property="og:image:width" content="1200" />
   <meta property="og:image:height" content="630" />
-  <meta property="og:image:alt" content="KuroCat 开源全平台原生桌面萌猫官网预览图（含实时网页桌宠与键盘交互演示）" />
+  <meta property="og:image:alt" content="KuroCat：戴耳机的小黑猫坐在键盘后按下 Fn 和 F1，一只陪你打字、玩鼠标、打游戏的原生桌面猫" />
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:title" content="KuroCat 官网 | 免费开源可自定义皮肤猫咪桌宠，全平台可下载" />
   <meta name="twitter:description" content="KuroCat 是开源免费的原生桌面萌猫：你打字它拍键，你晃鼠标它瞪圆眼。Swift / Win32 C++ / GTK3 原生开发，Windows 单文件仅 1265 KB，支持 macOS、Windows、Linux 与统信 UOS，OBS 透明与绿幕直播、在线皮肤工坊，按键零记录零上传。" />
@@ -39,7 +39,7 @@
 
   <link rel="preload" href="assets/fonts/sour-gummy-900-latin.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="preload" href="assets/fonts/zcool-kuaile-subset.woff2" as="font" type="font/woff2" crossorigin />
-  <link rel="stylesheet" href="site.css?v=096c2a3026" />
+  <link rel="stylesheet" href="site.css?v=support-20261201" />
   <script>
     document.documentElement.classList.add('js');
     if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
@@ -254,6 +254,7 @@
         <nav class="nav-pills" aria-label="主导航">
           <a class="pill pill-cream" href="#skins">皮肤</a>
           <a class="pill pill-ink" href="https://workshop.kurocat.cc/" target="_blank" rel="noopener">皮肤工坊</a>
+          <button class="pill pill-cream" type="button" data-open-reward aria-haspopup="dialog" aria-controls="rewardDialog">赞赏</button>
         </nav>
         <div class="nav-end">
           <a class="pill pill-cream pill-lang" href="/en/" hreflang="en" lang="en">EN</a>
@@ -633,7 +634,7 @@
             <li><a href="https://github.com/chanke17/KuroCat/issues" target="_blank" rel="noopener">问题反馈</a></li>
             <li><a href="https://github.com/chanke17/KuroCat/blob/main/LICENSE" target="_blank" rel="noopener">MIT 许可</a></li>
             <li><a href="https://github.com/chanke17/KuroCat/blob/main/docs/CODE_SIGNING_POLICY.md" target="_blank" rel="noopener">代码签名政策（Code signing policy）</a></li>
-            <li><button type="button" id="openRewardBtn">请作者喝杯咖啡</button></li>
+            <li><button type="button" id="openRewardBtn" data-open-reward aria-haspopup="dialog" aria-controls="rewardDialog">请作者喝杯咖啡</button></li>
           </ul>
         </div>
       </div>
@@ -650,16 +651,16 @@
       <button class="modal-x" type="button" id="closeRewardBtn" aria-label="关闭"><svg class="i i-xs" aria-hidden="true"><use href="#i-close" /></svg></button>
     </div>
     <p>如果 KuroCat 陪你度过了愉快的写代码、打游戏或画画时光，欢迎微信扫码支持它继续更新。</p>
-    <img src="assets/kurocat_reward.jpg" alt="KuroCat 作者的微信赞赏二维码" width="560" height="560" loading="lazy" />
+    <img src="assets/kurocat_reward.png" alt="KuroCat 作者的微信赞赏二维码" width="1037" height="1037" loading="lazy" />
     <p class="modal-foot">KuroCat 永久免费、MIT 开源，谢谢每一份善意。</p>
   </dialog>
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
   <script>window.KURO_I18N = {"dl_for": "免费下载 {os} 版", "os_mac": "macOS", "os_win": "Windows", "os_linux": "Linux", "copied": "已复制 SHA-256", "copy_fail": "复制失败，请手动选择", "float_on": "让它陪你逛", "float_off": "收回来", "cap_desk": "敲键盘、晃鼠标，或者按住小猫拎起来", "cap_type": "同时按住 3 个键会用脚，4 个键会用尾巴", "cap_hunt": "快速晃动鼠标，触发捕猎眼", "cap_pet": "把鼠标移到猫头上轻轻撸，或者按住拖动", "cap_sleep": "zZ… 睡熟后自动降帧节能", "cap_obs": "绿幕模式：直播软件里抠掉 #00FF00 就好", "typed_try": "喵喵喵，你好呀", "your_os": "你的系统", "kb_mods": {"mac": ["control", "option", "cmd"], "other": ["Ctrl", "Alt", "Win"]}, "mode_gamepad_d": "Xbox、PlayStation、Switch 三种手柄布局，按下的键会浮出角标", "mode_tablet_d": "检测到数位板笔，自动换成握笔姿势", "mode_music_d": "电脑在放歌时自动戴上耳机，音符跟着节拍飘"};</script>
-  <script src="pet/spec.js?v=096c2a3026"></script>
-  <script src="pet/renderer.js?v=096c2a3026"></script>
-  <script src="pet/web-pet.js?v=096c2a3026"></script>
-  <script src="site.js?v=096c2a3026" defer></script>
+  <script src="pet/spec.js?v=support-20261201"></script>
+  <script src="pet/renderer.js?v=support-20261201"></script>
+  <script src="pet/web-pet.js?v=support-20261201"></script>
+  <script src="site.js?v=support-20261201" defer></script>
 </body>
 </html>

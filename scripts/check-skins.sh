@@ -27,3 +27,11 @@ swiftc -module-cache-path "$CHECK_DIR/cache" \
  "$ROOT/tests/skins/main.swift" -o "$CHECK_DIR/check" \
  -framework AppKit -framework CoreGraphics -framework QuartzCore -framework IOKit -framework ApplicationServices -framework Carbon
 KUROCAT_ROOT="$ROOT" "$CHECK_DIR/check" "${1:-$CHECK_DIR}"
+
+# Trackpad component: same renderer copy, drawn without the app.
+swiftc -module-cache-path "$CHECK_DIR/cache" \
+ "$ROOT/Sources/KeyMap.swift" "$ROOT/Sources/InputEngine.swift" "$ROOT/Sources/CoatPatterns.swift" "$ROOT/Sources/BeagleAtlas.swift" \
+ "$CHECK_DIR/CatPhysics.swift" "$CHECK_DIR/CurrentRenderer.swift" \
+ "$ROOT/tests/trackpad/main.swift" -o "$CHECK_DIR/trackpad" \
+ -framework AppKit -framework CoreGraphics -framework QuartzCore -framework IOKit -framework ApplicationServices -framework Carbon
+KUROCAT_ROOT="$ROOT" "$CHECK_DIR/trackpad" "${1:-$CHECK_DIR}/trackpad-frames"

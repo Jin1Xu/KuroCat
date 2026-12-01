@@ -62,6 +62,7 @@ KuroCat 是一只蹲在桌面上、守着小键盘和鼠标的小黑猫。它会
 - **捕猎模式**：快速晃动鼠标，瞳孔扩张为超大圆润黑瞳 + 白色高光，身子压低伏击、尾巴加快抽动。
 - **用脚按 & 用尾巴按**：同时按下 3 个键时小猫翘起后脚去按，4 个键时甩出尾巴。
 - **键盘跑马灯**：彗星追光沿键盘对角线扫过，按键越多速度越快、尾迹越长，色相每圈轮转（可单独开关）。
+- **机械键盘**：立体键帽，按下时键帽顶面下沉；可选机械轴音效（红轴 / 茶轴 / 青轴，默认关闭），音量可在「设置 → 互动」中调节。
 - **摸头 & 打瞌睡**：轻撸猫头触发惬意闭眼 `— —` 与微光粒子，闲置久了自动打瞌睡冒 `z`。
 - **鼠标穿透**：透明区域自动穿透，支持「完全鼠标穿透」防游戏误触，以及开机自启。
 - **皮肤与统计**：内置经典小黑猫 / 挖煤暹罗猫 / 美短 / 橘白猫 / 狸花猫，支持导入社区 `.kurocat` 皮肤与 `.kurokb` 键盘；3 套键盘配色、6+ 种瞳色、5 档尺寸，自带今日击键数与实时 KPM。
@@ -208,6 +209,12 @@ KuroCat/
 - **Code Signing Policy**：Free code signing provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
   - **Committers & Reviewers**: Project maintainers of `chanke17/KuroCat` (reproducibly built via GitHub Actions).
   - **Approvers**: Repository owner (`chanke17`).
+
+## 赞赏支持
+
+如果 KuroCat 给你的日常带来了一点快乐，欢迎微信扫码赞赏，支持它继续更新。感谢你的支持！
+
+<img src="homepage/assets/kurocat_reward.png" alt="微信赞赏码" width="260" />
 
 ## Star History
 
