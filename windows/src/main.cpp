@@ -4974,7 +4974,7 @@ void tickAndRender(AppState& app) {
         for (int i = 0; i < app.quota.count; ++i) {
             const auto& dial = app.quota.dials[i];
             float x = badge.X + i * KuroQuotaCellWidth;
-            Gdiplus::RectF ring(x + 9, badge.Y + 8, 20, 20);
+            Gdiplus::RectF ring(x + 10, badge.Y + 9, 20, 20);
             Gdiplus::Pen track(Gdiplus::Color(255, 92, 92, 92), 3);
             g.DrawEllipse(&track, ring);
             if (dial.remaining > 0) {
@@ -4983,28 +4983,42 @@ void tickAndRender(AppState& app) {
                 g.DrawArc(&pen, ring, -90, dial.remaining * 3.6f);
             }
             dressing::text(g, utf8ToWide(dial.title), 10.5f, Gdiplus::FontStyleRegular,
-                Gdiplus::Color(255,207,207,207), Gdiplus::RectF(x + 35, badge.Y + 1, 65, 16));
+                Gdiplus::Color(255,207,207,207), Gdiplus::RectF(x + 35, badge.Y + 3, 67, 16));
             dressing::text(g, utf8ToWide(dial.value), 16, Gdiplus::FontStyleBold,
-                Gdiplus::Color(255,255,255,255), Gdiplus::RectF(x + 34, badge.Y + 13, 66, 22));
+                Gdiplus::Color(255,255,255,255), Gdiplus::RectF(x + 34, badge.Y + 15, 68, 22));
         }
         int selected = app.quotaHover.visible;
-        if (selected > 0 && selected <= app.quota.count) {
-            auto tip = kurocat_quota_tip(app.quota.dials[selected-1], app.settings.language, std::time(nullptr));
+        if (auto tip = kurocat_quota_tip(selected, app.settings.language, std::time(nullptr), app.quotaHover.page); tip.height > 0) {
             auto p = kurocat_quota_tip_origin(pos, selected, tip.height, 0);
             Gdiplus::RectF box((float)p.x, (float)p.y, KuroQuotaTipWidth, (float)tip.height);
             Gdiplus::GraphicsPath card;
             dressing::roundRect(card, box, 10);
-            g.FillPath(&background, &card);
+            Gdiplus::SolidBrush panel(Gdiplus::Color(250,19,22,28));
+            g.FillPath(&panel, &card);
             Gdiplus::Pen border(Gdiplus::Color(140, 133, 133, 133), 1);
             g.DrawPath(&border, &card);
-            auto line = [&](const char* text, float y, float size, int style, BYTE gray) {
-                if (*text) dressing::text(g, utf8ToWide(text), size, style, Gdiplus::Color(255,gray,gray,gray),
-                    Gdiplus::RectF(box.X + 10, box.Y + y, box.Width - 18, size + 7));
+            auto line = [&](const char* text, float x, float y, float size, int style, Gdiplus::Color color,
+                            Gdiplus::StringAlignment align = Gdiplus::StringAlignmentNear) {
+                if (*text) dressing::text(g, utf8ToWide(text), size, style, color,
+                    Gdiplus::RectF(box.X + x, box.Y + y, box.Width - x - 12, size + 7), align);
             };
-            line(tip.heading, 4, 11.5f, Gdiplus::FontStyleRegular, 214);
-            line(tip.usage, 21, 15, Gdiplus::FontStyleBold, 255);
-            line(tip.reset, 43, 12, Gdiplus::FontStyleRegular, 240);
-            line(tip.countdown, 61, 11.5f, Gdiplus::FontStyleRegular, 200);
+            const Gdiplus::Color accent(255,160,207,255), muted(255,196,196,196), white(255,255,255,255);
+            line(tip.heading, 12, 7, 10.5f, Gdiplus::FontStyleRegular, accent);
+            line(tip.reset, 12, 22, 16, Gdiplus::FontStyleBold, white);
+            line(tip.countdown, 12, 45, 11, Gdiplus::FontStyleRegular, muted);
+            Gdiplus::Pen divider(Gdiplus::Color(38,255,255,255), 0.7f);
+            g.DrawLine(&divider, box.X + 12, box.Y + 65, box.GetRight() - 12, box.Y + 65);
+            line(tip.cardsLabel, 12, 72, 10.5f, Gdiplus::FontStyleRegular, muted);
+            line(tip.countLabel, 12, 72, 10.5f, Gdiplus::FontStyleBold, accent, Gdiplus::StringAlignmentFar);
+            Gdiplus::SolidBrush chip(Gdiplus::Color(34,160,207,255));
+            for (int i = 0; i < tip.rowCount; ++i) {
+                float y = 90.0f + 18 * i;
+                Gdiplus::GraphicsPath chipShape;
+                dressing::roundRect(chipShape, Gdiplus::RectF(box.X + 12, box.Y + y, 22, 15), 4);
+                g.FillPath(&chip, &chipShape);
+                line(tip.rows[i].number, 15, y + 1, 9.5f, Gdiplus::FontStyleRegular, accent);
+                line(tip.rows[i].expiry, 42, y, 11.5f, Gdiplus::FontStyleRegular, white);
+            }
         }
     }
 

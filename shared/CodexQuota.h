@@ -23,18 +23,23 @@ typedef struct {
 
 typedef struct { double x, y; } KuroQuotaPoint;
 
-enum { KuroQuotaCellWidth = 100, KuroQuotaHeight = 36, KuroQuotaTipWidth = 238 };
+enum { KuroQuotaCellWidth = 110, KuroQuotaHeight = 38, KuroQuotaTipWidth = 222, KuroQuotaCardRows = 3 };
 typedef struct {
     int candidate, visible; // One-based dial indices; zero means no hover.
+    int page;
     double since, nextRefresh;
 } KuroQuotaHover;
 typedef struct {
-    char heading[80], usage[100], reset[128], countdown[100];
-    int height;
+    char number[16], expiry[80];
+} KuroQuotaCardRow;
+typedef struct {
+    char heading[100], reset[96], countdown[100], cardsLabel[80], countLabel[80];
+    KuroQuotaCardRow rows[KuroQuotaCardRows];
+    int rowCount, height;
 } KuroQuotaTip;
 int kurocat_quota_hover(KuroQuotaHover* hover, KuroQuotaPoint origin, int count,
                         double mouseX, double mouseY, double monotonicSeconds);
-KuroQuotaTip kurocat_quota_tip(KuroQuotaDial dial, int language, int64_t now);
+KuroQuotaTip kurocat_quota_tip(int selected, int language, int64_t now, int page);
 KuroQuotaPoint kurocat_quota_tip_origin(KuroQuotaPoint badge, int selected, int height, double topInset);
 KuroQuotaBadge kurocat_quota_badge(void);
 KuroQuotaPoint kurocat_quota_origin(double headX, double headY, double headScale, double earSize,

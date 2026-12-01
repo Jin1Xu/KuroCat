@@ -259,7 +259,7 @@ final class CatCanvasView: NSView {
     var onDropSkinFiles: (([URL]) -> Void)?
 
     /// Headroom for the hourly toast and quota details above the ears.
-    static let contentTopInset: CGFloat = 96
+    static let contentTopInset: CGFloat = 164
 
     private var lastHoverCanvasPt: CGPoint?
     private var isDragging = false
@@ -319,7 +319,7 @@ final class CatCanvasView: NSView {
             NSBezierPath(roundedRect: rect, xRadius: 15, yRadius: 15).fill()
             for (index, dial) in dials.enumerated() {
                 let x = CGFloat(index) * cellWidth
-                let ring = NSRect(x: x + 9, y: 8, width: 20, height: 20)
+                let ring = NSRect(x: x + 10, y: 9, width: 20, height: 20)
                 let track = NSBezierPath(ovalIn: ring)
                 track.lineWidth = 3
                 NSColor(calibratedWhite: 0.36, alpha: 1).setStroke()
@@ -334,9 +334,9 @@ final class CatCanvasView: NSView {
                             blue: CGFloat(dial.rgb & 255) / 255, alpha: 1).setStroke()
                     arc.stroke()
                 }
-                (dial.title as NSString).draw(at: CGPoint(x: x + 37, y: 2), withAttributes: [
+                (dial.title as NSString).draw(at: CGPoint(x: x + 37, y: 4), withAttributes: [
                     .font: NSFont.systemFont(ofSize: 10.5, weight: .medium), .foregroundColor: NSColor(white: 0.81, alpha: 1)])
-                (dial.value as NSString).draw(at: CGPoint(x: x + 37, y: 13), withAttributes: [
+                (dial.value as NSString).draw(at: CGPoint(x: x + 37, y: 15), withAttributes: [
                     .font: NSFont.monospacedDigitSystemFont(ofSize: 16, weight: .semibold), .foregroundColor: NSColor.white])
             }
             return true
@@ -360,31 +360,52 @@ final class CatCanvasView: NSView {
         image.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
         let selected = quotaHover.visible
         guard selected > 0, selected <= quotaSnapshot.count else { return }
-        let dial = selected == 1 ? quotaSnapshot.dials.0 : quotaSnapshot.dials.1
         let language: Int32
         switch settings.appLanguage {
         case .zh: language = 0
         case .en: language = 1
         case .ru: language = 2
         }
-        let tip = kurocat_quota_tip(dial, language, Int64(Date().timeIntervalSince1970))
-        let pos = kurocat_quota_tip_origin(drawnQuotaOrigin, selected, tip.height, Self.contentTopInset)
+        let tip = kurocat_quota_tip(selected, language, Int64(Date().timeIntervalSince1970), quotaHover.page)
+        guard tip.height > 0 else { return }
+        var visibleInset = Self.contentTopInset
+        if let window, let screen = window.screen {
+            let scale = window.frame.width / CatPhysics.canvasSize.width
+            visibleInset -= max(0, window.frame.maxY - screen.visibleFrame.maxY) / scale
+        }
+        let pos = kurocat_quota_tip_origin(drawnQuotaOrigin, selected, tip.height, visibleInset)
         let box = CGRect(x: pos.x, y: pos.y, width: CGFloat(KuroQuotaTipWidth), height: CGFloat(tip.height))
-        NSColor(calibratedWhite: 0.095, alpha: 0.98).setFill()
+        NSColor(srgbRed: 0.075, green: 0.088, blue: 0.11, alpha: 0.98).setFill()
         let card = NSBezierPath(roundedRect: box.insetBy(dx: 0.5, dy: 0.5), xRadius: 10, yRadius: 10)
         card.fill()
-        NSColor(white: 0.52, alpha: 0.55).setStroke()
+        NSColor(white: 0.72, alpha: 0.26).setStroke()
         card.stroke()
-        func line<T>(_ bytes: T, _ y: CGFloat, _ size: CGFloat, _ weight: NSFont.Weight, _ tone: CGFloat) {
+        let accent = NSColor(srgbRed: 0.63, green: 0.81, blue: 1, alpha: 1)
+        let muted = NSColor(white: 0.77, alpha: 1)
+        func line<T>(_ bytes: T, _ x: CGFloat, _ y: CGFloat, _ size: CGFloat, _ weight: NSFont.Weight,
+                     _ color: NSColor, trailing: Bool = false) {
             let text = withUnsafeBytes(of: bytes) { String(decoding: $0.prefix(while: { $0 != 0 }), as: UTF8.self) }
-            (text as NSString).draw(at: NSPoint(x: box.minX + 12, y: box.minY + y), withAttributes: [
+            let attrs: [NSAttributedString.Key: Any] = [
                 .font: NSFont.monospacedDigitSystemFont(ofSize: size, weight: weight),
-                .foregroundColor: NSColor(white: tone, alpha: 1)])
+                .foregroundColor: color]
+            let left = trailing ? box.maxX - x - (text as NSString).size(withAttributes: attrs).width : box.minX + x
+            (text as NSString).draw(at: NSPoint(x: left, y: box.minY + y), withAttributes: attrs)
         }
-        line(tip.heading, 5, 11.5, .medium, 0.83)
-        line(tip.usage, 22, 15, .semibold, 1)
-        line(tip.reset, 44, 12, .regular, 0.94)
-        line(tip.countdown, 62, 11.5, .regular, 0.78)
+        line(tip.heading, 12, 7, 10.5, .medium, accent)
+        line(tip.reset, 12, 22, 16, .semibold, .white)
+        line(tip.countdown, 12, 45, 11, .regular, muted)
+        NSColor(white: 1, alpha: 0.15).setFill()
+        NSRect(x: box.minX + 12, y: box.minY + 65, width: box.width - 24, height: 0.7).fill()
+        line(tip.cardsLabel, 12, 72, 10.5, .medium, muted)
+        line(tip.countLabel, 12, 72, 10.5, .semibold, accent, trailing: true)
+        for (index, row) in [tip.rows.0, tip.rows.1, tip.rows.2].prefix(Int(tip.rowCount)).enumerated() {
+            let y = CGFloat(90 + 18 * index)
+            accent.withAlphaComponent(0.13).setFill()
+            NSBezierPath(roundedRect: NSRect(x: box.minX + 12, y: box.minY + y, width: 22, height: 15),
+                         xRadius: 4, yRadius: 4).fill()
+            line(row.number, 16, y + 1, 9.5, .medium, accent)
+            line(row.expiry, 42, y, 11.5, .medium, .white)
+        }
     }
     var forceClickThroughForModal = false
 

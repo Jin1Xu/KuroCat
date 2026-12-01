@@ -206,6 +206,11 @@ unsigned int ringColor(int remaining) {
     return rgb;
 }
 
+int64_t unixSeconds(const Json* value) {
+    return value && value->type == Json::JNumber && value->n >= 1 && value->n < 253402300800.0
+        ? static_cast<int64_t>(value->n) : 0;
+}
+
 void appendDial(KuroQuotaBadge& badge, const Json* window) {
     const auto* used = window ? window->get("usedPercent") : nullptr;
     if (!used || used->type != Json::JNumber || !(used->n >= 0 && used->n <= 100)) return;
@@ -219,9 +224,7 @@ void appendDial(KuroQuotaBadge& badge, const Json* window) {
         else if (mins % 60 == 0) duration = std::to_string(mins / 60) + "h";
         else duration = std::to_string(mins) + "m";
     }
-    const auto* reset = window->get("resetsAt");
-    if (reset && reset->type == Json::JNumber && reset->n >= 1 && reset->n < 253402300800.0)
-        dial.resetsAt = static_cast<int64_t>(reset->n);
+    dial.resetsAt = unixSeconds(window->get("resetsAt"));
     dial.remaining = (int)std::round(100 - used->n);
     dial.rgb = ringColor(dial.remaining);
     std::snprintf(dial.title, sizeof(dial.title), "%s%s", badge.count == 1 && !duration.empty() ? "Codex · " : "",
@@ -248,11 +251,39 @@ std::atomic<bool> stopping{false};
 std::mutex mutex;
 std::condition_variable wake;
 KuroQuotaBadge snapshot = emptyBadge();
+struct ResetCards {
+    int count = -1;
+    std::vector<int64_t> expiries;
+};
+ResetCards cards;
 std::thread worker;
 
-void publish(KuroQuotaBadge value) {
+ResetCards readCards(const Json* data) {
+    ResetCards result;
+    if (!data) return result;
+    const auto* entries = data->get("credits");
+    if (entries && entries->type == Json::JArray) {
+        for (const auto& entry : entries->items) {
+            const auto* status = entry.get("status");
+            const auto* type = entry.get("resetType");
+            if (status && status->s == "available" && type && type->s == "codexRateLimits")
+                result.expiries.push_back(unixSeconds(entry.get("expiresAt")));
+        }
+        std::sort(result.expiries.begin(), result.expiries.end(), [](int64_t a, int64_t b) {
+            return b == 0 ? a != 0 : a != 0 && a < b;
+        });
+        result.count = static_cast<int>(result.expiries.size());
+    }
+    const auto* count = data->get("availableCount");
+    if (count && count->type == Json::JNumber && count->n >= 0 && count->n <= INT32_MAX)
+        result.count = static_cast<int>(count->n);
+    return result;
+}
+
+void publish(KuroQuotaBadge value, ResetCards credits = {}) {
     std::lock_guard<std::mutex> lock(mutex);
     snapshot = value;
+    cards = std::move(credits);
 }
 
 void monitor(Channel& channel) {
@@ -261,6 +292,7 @@ void monitor(Channel& channel) {
     auto deadline = Clock::now() + 15s;
     auto nextRead = Clock::now();
     std::string pending;
+    std::string accountId;
     while (!stopping) {
         if (awaiting && Clock::now() >= deadline) return;
         if (ready && !awaiting && Clock::now() >= nextRead) {
@@ -287,16 +319,24 @@ void monitor(Channel& channel) {
                 if (!result || !channel.send("{\"method\":\"initialized\"}\n")) return;
                 ready = true;
                 awaiting = false;
-            } else if (id && id->type == Json::JNumber && id->n == 2) {
-                awaiting = false;
-                const auto* buckets = result ? result->get("rateLimitsByLimitId") : nullptr;
-                const auto* codex = buckets ? buckets->get("codex") : nullptr;
-                publish(quotaBadge(codex ? codex : result ? result->get("rateLimits") : nullptr));
-            } else if (const auto* method = message.get("method"); method && method->s == "account/rateLimits/updated") {
-                const auto* params = message.get("params");
-                const auto* bucket = params ? params->get("rateLimits") : nullptr;
+            } else {
+                const bool full = id && id->type == Json::JNumber && id->n == 2;
+                const auto* method = message.get("method");
+                if (!full && (!method || method->s != "account/rateLimits/updated")) continue;
+                const auto* data = full ? result : message.get("params");
+                if (full) awaiting = false;
+                const auto* account = data ? data->get("accountId") : nullptr;
+                bool replace = full || (account && account->s != accountId);
+                if (full || account) accountId = account ? account->s : "";
+                const auto* buckets = data ? data->get("rateLimitsByLimitId") : nullptr;
+                const auto* bucket = buckets ? buckets->get("codex") : nullptr;
+                if (!bucket && data) bucket = data->get("rateLimits");
                 const auto* key = bucket ? bucket->get("limitId") : nullptr;
-                if (bucket && (!key || key->type == Json::JNull || key->s == "codex")) publish(quotaBadge(bucket));
+                const auto* credits = data ? data->get("rateLimitResetCredits") : nullptr;
+                std::lock_guard<std::mutex> lock(mutex);
+                if (bucket && (!key || key->type == Json::JNull || key->s == "codex")) snapshot = quotaBadge(bucket);
+                else if (replace) snapshot = emptyBadge();
+                if (replace || credits) cards = readCards(credits);
             }
         }
     }
@@ -345,50 +385,80 @@ int kurocat_quota_hover(KuroQuotaHover* hover, KuroQuotaPoint origin, int count,
     const int visible = now - hover->since >= 0.35 ? hit : 0;
     if (visible == hover->visible && (!visible || now < hover->nextRefresh)) return 0;
     hover->visible = visible;
+    hover->page = visible ? static_cast<int>((now - hover->since - 0.35) / 5.0) : 0;
     hover->nextRefresh = now + 1.0;
     return 1;
 }
 
-KuroQuotaTip kurocat_quota_tip(KuroQuotaDial dial, int language, int64_t now) {
+static std::string localDate(int64_t seconds) {
+    char date[24]{};
+    std::tm local{};
+    const auto stamp = static_cast<std::time_t>(seconds);
+    if (seconds <= 0 || static_cast<int64_t>(stamp) != seconds) return {};
+#ifdef _WIN32
+    const bool valid = localtime_s(&local, &stamp) == 0;
+#else
+    const bool valid = localtime_r(&stamp, &local) != nullptr;
+#endif
+    if (valid) std::strftime(date, sizeof(date), "%Y-%m-%d %H:%M", &local);
+    return date;
+}
+
+KuroQuotaTip kurocat_quota_tip(int selected, int language, int64_t now, int page) {
     KuroQuotaTip tip{};
+    if (selected <= 0) return tip;
     auto tr = [language](const char* zh, const char* en, const char* ru) {
         return kuro_i18n::pick(language, zh, en, ru);
     };
+    KuroQuotaDial dial;
+    int count, first = 0, pages = 0;
+    int64_t expires[KuroQuotaCardRows]{};
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        if (selected > snapshot.count) return tip;
+        dial = snapshot.dials[selected - 1];
+        count = cards.count;
+        if (count > 0) {
+            pages = 1 + (count - 1) / KuroQuotaCardRows;
+            first = (std::max(0, page) % pages) * KuroQuotaCardRows;
+            tip.rowCount = std::min<int>(KuroQuotaCardRows, count - first);
+            for (int i = 0; i < tip.rowCount && first + i < static_cast<int>(cards.expiries.size()); ++i)
+                expires[i] = cards.expiries[first + i];
+        }
+    }
     const int minutes = dial.windowMinutes;
     if (minutes > 0) {
         int divisor = minutes % 1440 == 0 ? 1440 : minutes % 60 == 0 ? 60 : 1;
         auto unit = divisor == 1440 ? tr("天", "d", "дн.") : divisor == 60 ? tr("小时", "h", "ч.") : tr("分钟", "min", "мин.");
-        std::snprintf(tip.heading, sizeof(tip.heading), tr("Codex · %d %s额度", "Codex · %d %s quota", "Codex · лимит на %d %s"), minutes/divisor, unit);
+        std::snprintf(tip.heading, sizeof(tip.heading), tr("%d %s额度 · 本地重置时间", "%d %s quota · Local reset", "Лимит %d %s · Местный сброс"), minutes/divisor, unit);
     } else {
-        std::snprintf(tip.heading, sizeof(tip.heading), "%s", tr("Codex 额度", "Codex quota", "Лимит Codex"));
+        std::snprintf(tip.heading, sizeof(tip.heading), "%s", tr("Codex · 本地重置时间", "Codex · Local reset", "Codex · Местный сброс"));
     }
-    tip.height = 52;
-    if (dial.remaining < 0) {
-        std::snprintf(tip.usage, sizeof(tip.usage), "%s", dial.remaining == -2
-            ? tr("正在读取额度…", "Reading quota…", "Загрузка лимита…")
-            : tr("额度暂不可用", "Quota unavailable", "Лимит недоступен"));
+    tip.height = 91 + 18 * tip.rowCount;
+    std::snprintf(tip.cardsLabel, sizeof(tip.cardsLabel), "%s", tr("重置卡 · 到期时间", "Reset cards · Expiry", "Карты сброса · Срок"));
+    if (count < 0) std::snprintf(tip.countLabel, sizeof(tip.countLabel), "%s", tr("暂未提供", "Unavailable", "Нет данных"));
+    else {
+        std::snprintf(tip.countLabel, sizeof(tip.countLabel), tr("%d 张可用", "%d available", "Доступно: %d"), count);
+        if (pages > 1) {
+            const size_t used = std::strlen(tip.countLabel);
+            std::snprintf(tip.countLabel + used, sizeof(tip.countLabel) - used, " · %d/%d", first / KuroQuotaCardRows + 1, pages);
+        }
+    }
+    for (int i = 0; i < tip.rowCount; ++i) {
+        auto& row = tip.rows[i];
+        std::snprintf(row.number, sizeof(row.number), "%02d", first + i + 1);
+        auto expiry = localDate(expires[i]);
+        std::snprintf(row.expiry, sizeof(row.expiry), "%s", expiry.empty() ? tr("到期时间未提供", "Expiry unavailable", "Срок неизвестен") : expiry.c_str());
+    }
+    const auto date = localDate(dial.resetsAt);
+    if (date.empty()) {
+        const char* message = tr("重置时间暂未提供", "Reset time unavailable", "Время сброса неизвестно");
+        if (dial.remaining == -2) message = tr("正在读取额度…", "Reading quota…", "Загрузка лимита…");
+        if (dial.remaining == -1) message = tr("额度暂不可用", "Quota unavailable", "Лимит недоступен");
+        std::snprintf(tip.reset, sizeof(tip.reset), "%s", message);
         return tip;
     }
-    std::snprintf(tip.usage, sizeof(tip.usage), tr("剩余 %d%%   ·   已用 %d%%", "%d%% left   ·   %d%% used",
-                  "Осталось %d%%   ·   Израсх. %d%%"), dial.remaining, 100 - dial.remaining);
-    tip.height = 70;
-    char date[24]{};
-    std::tm local{};
-    auto stamp = static_cast<std::time_t>(dial.resetsAt);
-    if (dial.resetsAt > 0 && static_cast<int64_t>(stamp) == dial.resetsAt) {
-#ifdef _WIN32
-        const bool valid = localtime_s(&local, &stamp) == 0;
-#else
-        const bool valid = localtime_r(&stamp, &local) != nullptr;
-#endif
-        if (valid) std::strftime(date, sizeof(date), "%Y-%m-%d %H:%M", &local);
-    }
-    if (!date[0]) {
-        std::snprintf(tip.reset, sizeof(tip.reset), "%s", tr("重置时间暂未提供", "Reset time unavailable", "Время сброса неизвестно"));
-        return tip;
-    }
-    std::snprintf(tip.reset, sizeof(tip.reset), tr("本地重置时间  %s", "Local reset  %s", "Сброс (местн.)  %s"), date);
-    tip.height = 82;
+    std::snprintf(tip.reset, sizeof(tip.reset), "%s", date.c_str());
     auto left = (std::max<int64_t>(0, dial.resetsAt - now) + 59) / 60;
     if (left >= 1440) {
         std::snprintf(tip.countdown, sizeof(tip.countdown), tr("距重置约 %lld 天 %lld 小时", "About %lld d %lld h to reset", "До сброса ≈ %lld дн. %lld ч."),

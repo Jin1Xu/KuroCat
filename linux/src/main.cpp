@@ -2841,13 +2841,20 @@ static gboolean onDraw(GtkWidget* widget, cairo_t* cr, gpointer) {
         cairo_fill(cr);
         auto* layout = pango_cairo_create_layout(cr);
         auto* font = pango_font_description_from_string("Sans Medium");
-        auto text = [&](const char* value, double x, double y, double size, double gray, PangoWeight weight) {
+        auto text = [&](const char* value, double x, double y, double size, double gray, PangoWeight weight,
+                        bool accent = false, bool trailing = false) {
             if (!*value) return;
             pango_font_description_set_absolute_size(font, size * PANGO_SCALE);
             pango_font_description_set_weight(font, weight);
             pango_layout_set_font_description(layout, font);
             pango_layout_set_text(layout, value, -1);
-            cairo_set_source_rgb(cr, gray, gray, gray);
+            if (accent) cairo_set_source_rgb(cr, 0.63, 0.81, 1);
+            else cairo_set_source_rgb(cr, gray, gray, gray);
+            if (trailing) {
+                int width;
+                pango_layout_get_pixel_size(layout, &width, nullptr);
+                x -= width;
+            }
             cairo_move_to(cr, x, y);
             pango_cairo_show_layout(cr, layout);
         };
@@ -2858,31 +2865,42 @@ static gboolean onDraw(GtkWidget* widget, cairo_t* cr, gpointer) {
             const auto& dial = quota.dials[i];
             double x = i * KuroQuotaCellWidth;
             cairo_set_source_rgb(cr, 0.36, 0.36, 0.36);
-            cairo_arc(cr, x + 19, 18, 10, 0, 2 * pi);
+            cairo_arc(cr, x + 20, 19, 10, 0, 2 * pi);
             cairo_stroke(cr);
             if (dial.remaining > 0) {
                 cairo_set_source_rgb(cr, (dial.rgb >> 16) / 255.0, ((dial.rgb >> 8) & 255) / 255.0, (dial.rgb & 255) / 255.0);
-                cairo_arc(cr, x + 19, 18, 10, -pi / 2, -pi / 2 + dial.remaining * pi / 50);
+                cairo_arc(cr, x + 20, 19, 10, -pi / 2, -pi / 2 + dial.remaining * pi / 50);
                 cairo_stroke(cr);
             }
-            text(dial.title, x + 37, 2, 10.5, 0.81, PANGO_WEIGHT_MEDIUM);
-            text(dial.value, x + 37, 13, 16, 1, PANGO_WEIGHT_SEMIBOLD);
+            text(dial.title, x + 37, 4, 10.5, 0.81, PANGO_WEIGHT_MEDIUM);
+            text(dial.value, x + 37, 15, 16, 1, PANGO_WEIGHT_SEMIBOLD);
         }
         int selected = g_app->quotaHover.visible;
-        if (selected > 0 && selected <= quota.count) {
-            auto tip = kurocat_quota_tip(quota.dials[selected-1], g_app->settings.language, std::time(nullptr));
+        if (auto tip = kurocat_quota_tip(selected, g_app->settings.language, std::time(nullptr), g_app->quotaHover.page); tip.height > 0) {
             auto p = kurocat_quota_tip_origin(pos, selected, tip.height, 0);
             cairo_translate(cr, p.x - pos.x, p.y - pos.y);
             roundedRectPath(cr, 0.5, 0.5, KuroQuotaTipWidth - 1, tip.height - 1, 10);
-            cairo_set_source_rgba(cr, 0.095, 0.095, 0.095, 0.98);
+            cairo_set_source_rgba(cr, 0.075, 0.088, 0.11, 0.98);
             cairo_fill_preserve(cr);
             cairo_set_line_width(cr, 1);
             cairo_set_source_rgba(cr, 0.52, 0.52, 0.52, 0.55);
             cairo_stroke(cr);
-            text(tip.heading, 12, 5, 11.5, 0.83, PANGO_WEIGHT_MEDIUM);
-            text(tip.usage, 12, 22, 15, 1, PANGO_WEIGHT_SEMIBOLD);
-            text(tip.reset, 12, 44, 12, 0.94, PANGO_WEIGHT_NORMAL);
-            text(tip.countdown, 12, 62, 11.5, 0.78, PANGO_WEIGHT_NORMAL);
+            text(tip.heading, 12, 7, 10.5, 1, PANGO_WEIGHT_MEDIUM, true);
+            text(tip.reset, 12, 22, 16, 1, PANGO_WEIGHT_SEMIBOLD);
+            text(tip.countdown, 12, 45, 11, 0.77, PANGO_WEIGHT_NORMAL);
+            cairo_set_source_rgba(cr, 1, 1, 1, 0.15);
+            cairo_rectangle(cr, 12, 65, KuroQuotaTipWidth - 24, 0.7);
+            cairo_fill(cr);
+            text(tip.cardsLabel, 12, 72, 10.5, 0.77, PANGO_WEIGHT_MEDIUM);
+            text(tip.countLabel, KuroQuotaTipWidth - 12, 72, 10.5, 1, PANGO_WEIGHT_SEMIBOLD, true, true);
+            for (int i = 0; i < tip.rowCount; ++i) {
+                const double y = 90 + 18 * i;
+                roundedRectPath(cr, 12, y, 22, 15, 4);
+                cairo_set_source_rgba(cr, 0.63, 0.81, 1, 0.13);
+                cairo_fill(cr);
+                text(tip.rows[i].number, 16, y + 1, 9.5, 1, PANGO_WEIGHT_MEDIUM, true);
+                text(tip.rows[i].expiry, 42, y, 11.5, 1, PANGO_WEIGHT_MEDIUM);
+            }
         }
         pango_font_description_free(font);
         g_object_unref(layout);
