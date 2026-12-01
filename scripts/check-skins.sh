@@ -11,7 +11,7 @@ import subprocess,sys
 root,out=map(Path,sys.argv[1:])
 p=(root/'Sources/CatPhysics.swift').read_text().replace('private(set) ','')
 (out/'CatPhysics.swift').write_text(p)
-baseline='v1.3.5'
+baseline='dfc2aafc3133d16455c77d7db4d77b69b5a1ccd7'  # upstream v1.3.5; available in tagless forks
 sources=[('LegacyRenderer',subprocess.check_output(['git','-C',str(root),'show',baseline+':Sources/CatRenderer.swift'],text=True)),('CurrentRenderer',(root/'Sources/CatRenderer.swift').read_text())]
 patterns=subprocess.check_output(['git','-C',str(root),'show',baseline+':Sources/CoatPatterns.swift'],text=True)
 (out/'BaselinePatterns.swift').write_text(patterns.replace('CoatPatterns','BaselinePatterns').replace('CoatMark','BaselineMark'))
