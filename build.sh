@@ -104,6 +104,8 @@ SWIFT_SOURCES=(
 COMMON_FLAGS=(
     -swift-version 5
     -Osize
+    -import-objc-header "$ROOT/shared/CodexQuota.h"
+    -lc++
     -framework AppKit
     -framework CoreGraphics
     -framework QuartzCore
@@ -117,14 +119,21 @@ COMMON_FLAGS=(
 TMP_BIN_DIR="$(mktemp -d)"
 trap 'rm -rf "$TMP_BIN_DIR"' EXIT
 
-echo "==> Compiling arm64 slice (macOS 11.0+)..."
-swiftc "${COMMON_FLAGS[@]}" -target arm64-apple-macos11.0 "${SWIFT_SOURCES[@]}" -o "$TMP_BIN_DIR/${APP_NAME}_arm64"
-
-echo "==> Compiling x86_64 (Intel) slice (macOS 11.0+)..."
-swiftc "${COMMON_FLAGS[@]}" -target x86_64-apple-macos11.0 "${SWIFT_SOURCES[@]}" -o "$TMP_BIN_DIR/${APP_NAME}_x86_64"
-
-echo "==> Creating Universal binary (arm64 + x86_64)..."
-lipo -create "$TMP_BIN_DIR/${APP_NAME}_arm64" "$TMP_BIN_DIR/${APP_NAME}_x86_64" -output "$MACOS_DIR/$APP_NAME"
+build_slice() {
+    local arch="$1"
+    local target="${arch}-apple-macos11.0"
+    clang++ -target "$target" -std=c++17 -Os -c "$ROOT/shared/CodexQuota.cpp" -o "$TMP_BIN_DIR/quota_$arch.o"
+    swiftc "${COMMON_FLAGS[@]}" -target "$target" "${SWIFT_SOURCES[@]}" "$TMP_BIN_DIR/quota_$arch.o" -o "$TMP_BIN_DIR/${APP_NAME}_$arch"
+}
+arches=(arm64 x86_64)
+if [[ "${1:-}" == "--native" ]]; then arches=("$(uname -m)"); fi
+slices=()
+for arch in "${arches[@]}"; do
+    echo "==> Compiling $arch slice (macOS 11.0+)..."
+    build_slice "$arch"
+    slices+=("$TMP_BIN_DIR/${APP_NAME}_$arch")
+done
+lipo -create "${slices[@]}" -output "$MACOS_DIR/$APP_NAME"
 strip -x "$MACOS_DIR/$APP_NAME"
 lipo -info "$MACOS_DIR/$APP_NAME"
 

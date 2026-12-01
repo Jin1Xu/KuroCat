@@ -20,6 +20,8 @@
   <a href="https://kurocat.cc/obs-guide/">OBS 直播指南</a>
 </p>
 
+**这个 Fork 在猫头上方显示 Codex 剩余额度。** 使用 ChatGPT 账号登录本机 Codex CLI，然后以普通用户身份启动从本仓库编译的 KuroCat。例如，`5h 72% / 7d 48%` 表示 5 小时和 7 天两个周期各自剩余的比例。应用接收本机 Codex 的额度变化通知，每分钟也会主动刷新。上方下载按钮指向原版。
+
 <br/>
 
 <p align="center">

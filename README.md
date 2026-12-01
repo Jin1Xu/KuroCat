@@ -20,6 +20,8 @@
   <a href="https://kurocat.cc/obs-guide/">OBS guide</a>
 </p>
 
+**Codex quota fork.** Build this checkout to see your remaining Codex quota above the cat. Sign in to the Codex CLI with ChatGPT and run KuroCat as a regular user. Each window shows its duration and remaining percentage, for example `5h 72% / 7d 48%`. Updates arrive over the local Codex app server, with a refresh every minute. The download links above point to upstream builds.
+
 <br/>
 
 <p align="center">

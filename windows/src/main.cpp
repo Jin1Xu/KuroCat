@@ -53,6 +53,7 @@ __CRT_UUID_DECL(IAudioMeterInformation, 0xc02216f6, 0x8c67, 0x4b5b,
 #include <condition_variable>
 #include "KeyMap.hpp"
 #include "../../shared/UpdateVerify.hpp"
+#include "../../shared/CodexQuota.h"
 #include "InputEngine.hpp"
 #include "CatPhysics.hpp"
 #include "GamepadInput.hpp"
@@ -262,6 +263,7 @@ struct RenderedPoseSnapshot {
 };
 
 struct AppState {
+    std::wstring quotaLabel;
     HWND hwnd = nullptr;
     bool isRecreatingHwnd = false;
     bool changelogPending = false;
@@ -1492,6 +1494,13 @@ void housekeeping(AppState& app) {
     if (now < app.nextHousekeepingTime) return;
     app.nextHousekeepingTime = now + 0.5;
     if (!app.hwnd) return;
+    std::string windows = app.isElevated ? "--" : kurocat_quota_windows();
+    std::wstring quota = windows == "--" ? pickLang(app.settings.language, L"Codex 额度暂不可用", L"Codex quota unavailable", L"Лимит Codex недоступен")
+        : std::wstring(pickLang(app.settings.language, L"Codex 剩余", L"Codex left", L"Codex остаток")) + L"  " + utf8ToWide(windows);
+    if (app.quotaLabel != quota) {
+        app.quotaLabel = quota;
+        app.forceRedraw = true;
+    }
 
     // Read background WASAPI polling result without blocking the UI thread
     bool prevMusic = app.physics.isMusicPlaying;
@@ -4834,6 +4843,21 @@ void tickAndRender(AppState& app) {
     g.ScaleTransform((float)w / CatPhysics::CanvasWidth, (float)h / CatPhysics::CanvasHeight);
     CatRenderer::draw(g, app.physics, app.settings, activeSkin(app), activeKeyboardSkin(app));
 
+    if (!app.quotaLabel.empty()) {
+        Gdiplus::Font font(dressing::family(), 16, Gdiplus::FontStyleRegular, Gdiplus::UnitPixel);
+        Gdiplus::RectF measured;
+        g.MeasureString(app.quotaLabel.c_str(), -1, &font, Gdiplus::PointF(0, 0), &measured);
+        float width = std::min(350.0f, measured.Width + 24);
+        Gdiplus::RectF badge((CatPhysics::CanvasWidth - width) / 2, 3, width, 30);
+        Gdiplus::GraphicsPath shape;
+        dressing::roundRect(shape, badge, 15);
+        Gdiplus::SolidBrush background(Gdiplus::Color(224, 23, 23, 23));
+        g.FillPath(&background, &shape);
+        badge.Y += 3;
+        dressing::text(g, app.quotaLabel, 16, Gdiplus::FontStyleRegular,
+                       Gdiplus::Color(255,255,255,255), badge, Gdiplus::StringAlignmentCenter);
+    }
+
     g.Flush(Gdiplus::FlushIntentionSync);
     if (app.settings.obsCaptureMode == 2) {
         InvalidateRect(app.hwnd, nullptr, FALSE);
@@ -5845,6 +5869,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
     }
 
     app.audioPollingEnabled.store(app.settings.autoHeadphonesOnMusic, std::memory_order_relaxed);
+    if (!app.isElevated) kurocat_quota_start();
     app.audioThread = std::thread([&app]() {
         HRESULT hrCom = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
         double sustainedSince = 0.0;
@@ -5924,6 +5949,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
     }
 
     app.audioThreadStop.store(true, std::memory_order_relaxed);
+    kurocat_quota_stop();
     app.audioThreadCv.notify_all();
     if (app.audioThread.joinable()) app.audioThread.join();
 

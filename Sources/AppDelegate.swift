@@ -149,6 +149,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         observePowerNotifications()
         startRenderLoop()
+        kurocat_quota_start()
         startWindowWatchdog()
         startHourlyAnnouncement()
 
@@ -175,6 +176,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         renderTimer = nil
         renderCadence = .paused
         windowWatchdogTimer?.invalidate()
+        kurocat_quota_stop()
         minuteTimer?.invalidate()
         NSWorkspace.shared.notificationCenter.removeObserver(self)
         InputEngine.shared.flushStats()
@@ -1066,6 +1068,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         windowWatchdogTimer?.invalidate()
         let timer = Timer(timeInterval: 1.0, repeats: true) { [weak self] _ in
+            self?.overlayWindow.catView.refreshCodexQuota()
             self?.syncWindowTopmost()
         }
         timer.tolerance = 0.4

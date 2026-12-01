@@ -287,6 +287,31 @@ final class CatCanvasView: NSView {
     private let toastHold: Double = 4.2
     private let toastFadeOut: Double = 0.4
     var toastActive: Bool { toastText != nil }
+    private var codexQuota = ""
+
+    func refreshCodexQuota() {
+        let windows = String(cString: kurocat_quota_windows())
+        let label = windows == "--" ? L("Codex 额度暂不可用", "Codex quota unavailable", "Лимит Codex недоступен")
+            : L("Codex 剩余", "Codex left", "Codex остаток") + "  " + windows
+        if codexQuota != label {
+            codexQuota = label
+            needsDisplay = true
+        }
+    }
+
+    private func drawCodexQuota() {
+        guard !codexQuota.isEmpty, !toastActive else { return }
+        let label = NSAttributedString(string: codexQuota, attributes: [
+            .font: NSFont.monospacedDigitSystemFont(ofSize: 16, weight: .medium),
+            .foregroundColor: NSColor.white
+        ])
+        let size = label.size()
+        let rect = CGRect(x: (CatPhysics.canvasSize.width - size.width) / 2 - 12,
+                          y: -32, width: size.width + 24, height: size.height + 8)
+        NSColor(calibratedWhite: 0.09, alpha: 0.88).setFill()
+        NSBezierPath(roundedRect: rect, xRadius: rect.height / 2, yRadius: rect.height / 2).fill()
+        label.draw(at: CGPoint(x: rect.minX + 12, y: rect.minY + 4))
+    }
     var forceClickThroughForModal = false
 
     var isDraggingOrResizing: Bool { isDragging || isRotating || activeResizeCorner >= 0 }
@@ -318,6 +343,7 @@ final class CatCanvasView: NSView {
         ctx.scaleBy(x: scaleX, y: scaleY)
         // Shift the cat down, leaving transparent headroom above for the toast
         ctx.translateBy(x: 0, y: CatCanvasView.contentTopInset)
+        drawCodexQuota()
 
         let settings = CatSettings.shared
         let skin = settings.activeSkin

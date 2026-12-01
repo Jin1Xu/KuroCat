@@ -21,6 +21,7 @@
 #include <unistd.h>
 #include "KeyMap.hpp"
 #include "../../shared/UpdateVerify.hpp"
+#include "../../shared/CodexQuota.h"
 #include "../../shared/UiLanguage.hpp"
 #include "InputEngine.hpp"
 #include "CatPhysics.hpp"
@@ -67,6 +68,7 @@ static inline std::string TS(const std::string& zh, const std::string& en, const
 }
 
 struct LinuxApp {
+    std::string quotaLabel;
     GtkWidget* window = nullptr;
     GtkWidget* drawArea = nullptr;
     G_GNUC_BEGIN_IGNORE_DEPRECATIONS
@@ -2739,6 +2741,24 @@ static gboolean onDraw(GtkWidget* widget, cairo_t* cr, gpointer) {
     cairo_save(cr);
     cairo_scale(cr, (double)w / CatPhysics::CanvasWidth, (double)h / CatPhysics::CanvasHeight);
     CatRenderer::draw(cr, g_app->physics, g_app->settings, activeSkin(*g_app), activeKeyboardSkin(*g_app));
+    if (!g_app->quotaLabel.empty()) {
+        auto* layout = pango_cairo_create_layout(cr);
+        auto* font = pango_font_description_from_string("Sans Medium");
+        pango_font_description_set_absolute_size(font, 16 * PANGO_SCALE);
+        pango_layout_set_font_description(layout, font);
+        pango_layout_set_text(layout, g_app->quotaLabel.c_str(), -1);
+        int width, height;
+        pango_layout_get_pixel_size(layout, &width, &height);
+        double x = (CatPhysics::CanvasWidth - width) / 2;
+        roundedRectPath(cr, x - 12, 3, width + 24, height + 8, (height + 8) / 2.0);
+        cairo_set_source_rgba(cr, 0.09, 0.09, 0.09, 0.88);
+        cairo_fill(cr);
+        cairo_move_to(cr, x, 7);
+        cairo_set_source_rgb(cr, 1, 1, 1);
+        pango_cairo_show_layout(cr, layout);
+        pango_font_description_free(font);
+        g_object_unref(layout);
+    }
     cairo_restore(cr);
     return FALSE;
 }
@@ -3695,7 +3715,20 @@ int main(int argc, char** argv) {
     }
     startAsyncUpdateCheck(false, 2500);
 
+    kurocat_quota_start();
+    auto quotaTimer = g_timeout_add_seconds(1, +[](gpointer) -> gboolean {
+        std::string windows = kurocat_quota_windows();
+        std::string label = windows == "--" ? T("Codex 额度暂不可用", "Codex quota unavailable", "Лимит Codex недоступен")
+            : std::string(T("Codex 剩余", "Codex left", "Codex остаток")) + "  " + windows;
+        if (label != g_app->quotaLabel) {
+            g_app->quotaLabel = label;
+            gtk_widget_queue_draw(g_app->drawArea);
+        }
+        return G_SOURCE_CONTINUE;
+    }, nullptr);
     gtk_main();
+    g_source_remove(quotaTimer);
+    kurocat_quota_stop();
     stopMusicPoller();
     CatSettings::saveStats(app.statsDay, app.input.totalKeystrokesToday, app.physics.totalPetSessions);
     app.input.stop();
