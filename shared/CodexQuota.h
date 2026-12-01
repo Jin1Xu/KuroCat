@@ -6,8 +6,24 @@ extern "C" {
 
 void kurocat_quota_start(void);
 void kurocat_quota_stop(void);
-// A copy owned by the calling thread, valid until its next call.
-const char* kurocat_quota_windows(void);
+typedef struct {
+    int remaining;  // -1 unavailable, -2 loading
+    unsigned int rgb;
+    char title[32];
+    char value[8];
+} KuroQuotaDial;
+
+typedef struct {
+    int count;
+    KuroQuotaDial dials[2];
+} KuroQuotaBadge;
+
+typedef struct { double x, y; } KuroQuotaPoint;
+
+enum { KuroQuotaCellWidth = 100, KuroQuotaHeight = 36 };
+KuroQuotaBadge kurocat_quota_badge(void);
+KuroQuotaPoint kurocat_quota_origin(double headX, double headY, double headScale, double earSize,
+                                    double lie, int flipped, double rotation, double topInset, int count);
 
 #ifdef __cplusplus
 }

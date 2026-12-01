@@ -287,30 +287,70 @@ final class CatCanvasView: NSView {
     private let toastHold: Double = 4.2
     private let toastFadeOut: Double = 0.4
     var toastActive: Bool { toastText != nil }
-    private var codexQuota = ""
+    private struct QuotaDial: Equatable {
+        let title: String, value: String
+        let remaining: Int32, rgb: UInt32
+
+        init(_ dial: KuroQuotaDial) {
+            title = withUnsafeBytes(of: dial.title) { String(decoding: $0.prefix(while: { $0 != 0 }), as: UTF8.self) }
+            value = withUnsafeBytes(of: dial.value) { String(decoding: $0.prefix(while: { $0 != 0 }), as: UTF8.self) }
+            remaining = dial.remaining
+            rgb = dial.rgb
+        }
+    }
+    private var codexQuota: [QuotaDial] = []
+    private var quotaImage: NSImage?
 
     func refreshCodexQuota() {
-        let windows = String(cString: kurocat_quota_windows())
-        let label = windows == "--" ? L("Codex 额度暂不可用", "Codex quota unavailable", "Лимит Codex недоступен")
-            : L("Codex 剩余", "Codex left", "Codex остаток") + "  " + windows
-        if codexQuota != label {
-            codexQuota = label
-            needsDisplay = true
+        let badge = kurocat_quota_badge()
+        let dials = [QuotaDial(badge.dials.0), QuotaDial(badge.dials.1)].prefix(Int(badge.count))
+        guard !codexQuota.elementsEqual(dials) else { return }
+        codexQuota = Array(dials)
+        let cellWidth = CGFloat(KuroQuotaCellWidth)
+        let size = NSSize(width: cellWidth * CGFloat(dials.count), height: CGFloat(KuroQuotaHeight))
+        quotaImage = NSImage(size: size, flipped: true) { rect in
+            NSColor(calibratedWhite: 0.085, alpha: 0.94).setFill()
+            NSBezierPath(roundedRect: rect, xRadius: 15, yRadius: 15).fill()
+            for (index, dial) in dials.enumerated() {
+                let x = CGFloat(index) * cellWidth
+                let ring = NSRect(x: x + 9, y: 8, width: 20, height: 20)
+                let track = NSBezierPath(ovalIn: ring)
+                track.lineWidth = 3
+                NSColor(calibratedWhite: 0.36, alpha: 1).setStroke()
+                track.stroke()
+                if dial.remaining > 0 {
+                    let arc = NSBezierPath()
+                    arc.appendArc(withCenter: CGPoint(x: ring.midX, y: ring.midY), radius: 10,
+                                  startAngle: -90, endAngle: -90 + CGFloat(dial.remaining) * 3.6)
+                    arc.lineWidth = 3
+                    arc.lineCapStyle = .round
+                    NSColor(srgbRed: CGFloat(dial.rgb >> 16) / 255, green: CGFloat((dial.rgb >> 8) & 255) / 255,
+                            blue: CGFloat(dial.rgb & 255) / 255, alpha: 1).setStroke()
+                    arc.stroke()
+                }
+                (dial.title as NSString).draw(at: CGPoint(x: x + 37, y: 2), withAttributes: [
+                    .font: NSFont.systemFont(ofSize: 10.5, weight: .medium), .foregroundColor: NSColor(white: 0.81, alpha: 1)])
+                (dial.value as NSString).draw(at: CGPoint(x: x + 37, y: 13), withAttributes: [
+                    .font: NSFont.monospacedDigitSystemFont(ofSize: 16, weight: .semibold), .foregroundColor: NSColor.white])
+            }
+            return true
         }
+        needsDisplay = true
     }
 
     private func drawCodexQuota() {
-        guard !codexQuota.isEmpty, !toastActive else { return }
-        let label = NSAttributedString(string: codexQuota, attributes: [
-            .font: NSFont.monospacedDigitSystemFont(ofSize: 16, weight: .medium),
-            .foregroundColor: NSColor.white
-        ])
-        let size = label.size()
-        let rect = CGRect(x: (CatPhysics.canvasSize.width - size.width) / 2 - 12,
-                          y: -32, width: size.width + 24, height: size.height + 8)
-        NSColor(calibratedWhite: 0.09, alpha: 0.88).setFill()
-        NSBezierPath(roundedRect: rect, xRadius: rect.height / 2, yRadius: rect.height / 2).fill()
-        label.draw(at: CGPoint(x: rect.minX + 12, y: rect.minY + 4))
+        guard let image = quotaImage, !toastActive else { return }
+        let settings = CatSettings.shared
+        let skin = settings.activeSkin
+        let head = CatRenderer.headPosition(physics, skin: skin)
+        let origin = kurocat_quota_origin(head.x, head.y, skin.shape.headScale, skin.shape.earSize,
+                                          physics.lieIntensity.value, settings.flipHorizontal ? 1 : 0,
+                                          settings.rotationDeg, Self.contentTopInset, Int32(codexQuota.count))
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let pixel = ctx.convertToDeviceSpace(CGPoint(x: origin.x, y: origin.y))
+        let aligned = ctx.convertToUserSpace(CGPoint(x: pixel.x.rounded(), y: pixel.y.rounded()))
+        let rect = NSRect(origin: aligned, size: image.size)
+        image.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
     }
     var forceClickThroughForModal = false
 
@@ -343,7 +383,6 @@ final class CatCanvasView: NSView {
         ctx.scaleBy(x: scaleX, y: scaleY)
         // Shift the cat down, leaving transparent headroom above for the toast
         ctx.translateBy(x: 0, y: CatCanvasView.contentTopInset)
-        drawCodexQuota()
 
         let settings = CatSettings.shared
         let skin = settings.activeSkin
@@ -378,6 +417,7 @@ final class CatCanvasView: NSView {
                 ctx.draw(fgImage, in: CGRect(origin: .zero, size: CatPhysics.canvasSize))
                 ctx.restoreGState()
                 CatRenderer.drawOverlays(in: ctx, showPermissionPill: showPill, permissionPillText: pillText)
+                drawCodexQuota()
                 if toastActive, let text = toastText {
                     drawToastPill(in: ctx, text: text, alpha: toastProgress)
                 }
@@ -391,6 +431,7 @@ final class CatCanvasView: NSView {
         cachedForegroundPose = nil
         CatRenderer.draw(in: ctx, physics: physics, showPermissionPill: showPill,
                          permissionPillText: pillText)
+        drawCodexQuota()
         if toastActive, let text = toastText {
             drawToastPill(in: ctx, text: text, alpha: toastProgress)
         }

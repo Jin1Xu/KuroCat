@@ -21,7 +21,7 @@ def fake_server():
     assert json.loads(input())["method"] == "initialized"
     read = json.loads(input())
     assert read["method"] == "account/rateLimits/read"
-    first = {"primary": bucket(300, 25), "secondary": bucket(10080, 60)}
+    first = {"primary": bucket(300, 50), "secondary": bucket(10080, 100)}
     send({"id": read["id"], "result": {"rateLimitsByLimitId": {"codex": first}}})
     time.sleep(0.35)
     for name in ["other", "codex"]:
@@ -41,7 +41,8 @@ def run():
                         str(source.with_name("monitor_test.cpp")), "-o", str(binary)], check=True)
         env = {**os.environ, "HOME": directory, "PATH": directory + os.pathsep + os.environ["PATH"]}
         result = subprocess.check_output([binary], env=env, text=True, timeout=10).splitlines()
-        assert result == ["...", "5h 75% / 7d 40%", "7d 100%", "--"], result
+        assert result == ["Codex … #97a3ab", "Codex · 5h 50% #3b82f6 / 7d 0% #ef4444",
+                          "Codex · 7d 100% #22c55e", "Codex — #97a3ab"], result
         print("Codex quota: initial read, bucket selection, live update and disconnect passed")
 
 

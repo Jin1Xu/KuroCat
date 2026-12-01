@@ -184,38 +184,66 @@ public:
 #endif
 };
 
-std::string windowText(const Json* window) {
-    if (!window) return {};
-    const auto* used = window->get("usedPercent");
-    if (!used || used->type != Json::JNumber || !(used->n >= 0 && used->n <= 100)) return {};
+unsigned int ringColor(int remaining) {
+    constexpr int stops[][3] = {{239, 68, 68}, {59, 130, 246}, {34, 197, 94}};
+    const int i = remaining < 50 ? 0 : 1;
+    const double t = (remaining - 50 * i) / 50.0;
+    auto linear = [](int channel) {
+        double v = channel / 255.0;
+        return v <= 0.04045 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4);
+    };
+    unsigned rgb = 0;
+    for (int c = 0; c < 3; ++c) {
+        double v = linear(stops[i][c]) * (1 - t) + linear(stops[i + 1][c]) * t;
+        double s = v <= 0.0031308 ? 12.92 * v : 1.055 * std::pow(v, 1 / 2.4) - 0.055;
+        rgb = (rgb << 8) | (unsigned)std::round(255 * s);
+    }
+    return rgb;
+}
+
+void appendDial(KuroQuotaBadge& badge, const Json* window) {
+    const auto* used = window ? window->get("usedPercent") : nullptr;
+    if (!used || used->type != Json::JNumber || !(used->n >= 0 && used->n <= 100)) return;
     std::string duration;
     const auto* length = window->get("windowDurationMins");
     if (length && length->type == Json::JNumber && length->n >= 1 && length->n <= INT32_MAX) {
         int mins = (int)length->n;
-        if (mins % 1440 == 0) duration = std::to_string(mins / 1440) + "d ";
-        else if (mins % 60 == 0) duration = std::to_string(mins / 60) + "h ";
-        else duration = std::to_string(mins) + "m ";
+        if (mins % 1440 == 0) duration = std::to_string(mins / 1440) + "d";
+        else if (mins % 60 == 0) duration = std::to_string(mins / 60) + "h";
+        else duration = std::to_string(mins) + "m";
     }
-    return duration + std::to_string((int)std::round(100 - used->n)) + "%";
+    auto& dial = badge.dials[badge.count++];
+    dial.remaining = (int)std::round(100 - used->n);
+    dial.rgb = ringColor(dial.remaining);
+    std::snprintf(dial.title, sizeof(dial.title), "%s%s", badge.count == 1 && !duration.empty() ? "Codex · " : "",
+                  duration.empty() ? "Codex" : duration.c_str());
+    std::snprintf(dial.value, sizeof(dial.value), "%d%%", dial.remaining);
 }
 
-std::string windowsText(const Json* bucket) {
-    if (!bucket) return "--";
-    auto a = windowText(bucket->get("primary"));
-    auto b = windowText(bucket->get("secondary"));
-    if (a.empty()) return b.empty() ? "--" : b;
-    return b.empty() ? a : a + " / " + b;
+KuroQuotaBadge emptyBadge(bool loading = false) {
+    KuroQuotaBadge badge{1, {{loading ? -2 : -1, 0x97a3ab, "Codex", ""}}};
+    std::snprintf(badge.dials[0].value, sizeof(badge.dials[0].value), "%s", loading ? "…" : "—");
+    return badge;
+}
+
+KuroQuotaBadge quotaBadge(const Json* bucket) {
+    KuroQuotaBadge badge{};
+    if (bucket) {
+        appendDial(badge, bucket->get("primary"));
+        appendDial(badge, bucket->get("secondary"));
+    }
+    return badge.count ? badge : emptyBadge();
 }
 
 std::atomic<bool> stopping{false};
 std::mutex mutex;
 std::condition_variable wake;
-std::string snapshot = "...";
+KuroQuotaBadge snapshot = emptyBadge();
 std::thread worker;
 
-void publish(std::string value) {
+void publish(KuroQuotaBadge value) {
     std::lock_guard<std::mutex> lock(mutex);
-    snapshot = std::move(value);
+    snapshot = value;
 }
 
 void monitor(Channel& channel) {
@@ -254,12 +282,12 @@ void monitor(Channel& channel) {
                 awaiting = false;
                 const auto* buckets = result ? result->get("rateLimitsByLimitId") : nullptr;
                 const auto* codex = buckets ? buckets->get("codex") : nullptr;
-                publish(windowsText(codex ? codex : result ? result->get("rateLimits") : nullptr));
+                publish(quotaBadge(codex ? codex : result ? result->get("rateLimits") : nullptr));
             } else if (const auto* method = message.get("method"); method && method->s == "account/rateLimits/updated") {
                 const auto* params = message.get("params");
                 const auto* bucket = params ? params->get("rateLimits") : nullptr;
                 const auto* key = bucket ? bucket->get("limitId") : nullptr;
-                if (bucket && (!key || key->type == Json::JNull || key->s == "codex")) publish(windowsText(bucket));
+                if (bucket && (!key || key->type == Json::JNull || key->s == "codex")) publish(quotaBadge(bucket));
             }
         }
     }
@@ -268,6 +296,7 @@ void monitor(Channel& channel) {
 
 void kurocat_quota_start() {
     if (worker.joinable()) return;
+    publish(emptyBadge(true));
     stopping = false;
     static const int registered = std::atexit(kurocat_quota_stop);
     (void)registered;
@@ -277,7 +306,7 @@ void kurocat_quota_start() {
                 Channel channel;
                 if (channel.open()) monitor(channel);
             }
-            publish("--");
+            publish(emptyBadge());
             std::unique_lock<std::mutex> lock(mutex);
             wake.wait_for(lock, 60s, [] { return stopping.load(); });
         }
@@ -290,9 +319,24 @@ void kurocat_quota_stop() {
     if (worker.joinable()) worker.join();
 }
 
-const char* kurocat_quota_windows() {
-    thread_local std::string copy;
+KuroQuotaBadge kurocat_quota_badge() {
     std::lock_guard<std::mutex> lock(mutex);
-    copy = snapshot;
-    return copy.c_str();
+    return snapshot;
+}
+
+KuroQuotaPoint kurocat_quota_origin(double headX, double headY, double headScale, double earSize,
+                                    double lie, int flipped, double rotation, double topInset, int count) {
+    lie = std::clamp(lie, 0.0, 1.0);
+    const double recline = lie * lie * (3 - 2 * lie);
+    const double x = headX - 4 * recline;
+    const double dx = (flipped ? 360 - x : x) - 180;
+    const double dy = headY + 60 * recline - 160;
+    const double radians = rotation * 0.017453292519943295;
+    const double fit = 1 - 0.14 * std::abs(std::sin(radians));
+    const double center = 180 + fit * (dx * std::cos(radians) - dy * std::sin(radians));
+    const double top = 160 + fit * (dx * std::sin(radians) + dy * std::cos(radians)
+                                    - (22 + 30 * earSize) * headScale);
+    const double width = KuroQuotaCellWidth * count;
+    return {std::clamp(center - width / 2, 2.0, 358.0 - width),
+            std::clamp(top - 12 - KuroQuotaHeight, 2 - topInset, 318.0 - KuroQuotaHeight)};
 }

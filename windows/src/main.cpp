@@ -263,7 +263,7 @@ struct RenderedPoseSnapshot {
 };
 
 struct AppState {
-    std::wstring quotaLabel;
+    KuroQuotaBadge quota{};
     HWND hwnd = nullptr;
     bool isRecreatingHwnd = false;
     bool changelogPending = false;
@@ -1494,11 +1494,9 @@ void housekeeping(AppState& app) {
     if (now < app.nextHousekeepingTime) return;
     app.nextHousekeepingTime = now + 0.5;
     if (!app.hwnd) return;
-    std::string windows = app.isElevated ? "--" : kurocat_quota_windows();
-    std::wstring quota = windows == "--" ? pickLang(app.settings.language, L"Codex 额度暂不可用", L"Codex quota unavailable", L"Лимит Codex недоступен")
-        : std::wstring(pickLang(app.settings.language, L"Codex 剩余", L"Codex left", L"Codex остаток")) + L"  " + utf8ToWide(windows);
-    if (app.quotaLabel != quota) {
-        app.quotaLabel = quota;
+    auto quota = kurocat_quota_badge();
+    if (std::memcmp(&app.quota, &quota, sizeof(quota)) != 0) {
+        app.quota = quota;
         app.forceRedraw = true;
     }
 
@@ -4843,19 +4841,33 @@ void tickAndRender(AppState& app) {
     g.ScaleTransform((float)w / CatPhysics::CanvasWidth, (float)h / CatPhysics::CanvasHeight);
     CatRenderer::draw(g, app.physics, app.settings, activeSkin(app), activeKeyboardSkin(app));
 
-    if (!app.quotaLabel.empty()) {
-        Gdiplus::Font font(dressing::family(), 16, Gdiplus::FontStyleRegular, Gdiplus::UnitPixel);
-        Gdiplus::RectF measured;
-        g.MeasureString(app.quotaLabel.c_str(), -1, &font, Gdiplus::PointF(0, 0), &measured);
-        float width = std::min(350.0f, measured.Width + 24);
-        Gdiplus::RectF badge((CatPhysics::CanvasWidth - width) / 2, 3, width, 30);
+    if (app.quota.count > 0) {
+        const auto& skin = activeSkin(app);
+        const auto head = CatRenderer::headPosition(app.physics, skin);
+        auto pos = kurocat_quota_origin(head.x, head.y, skin.shape.headScale, skin.shape.earSize,
+            app.physics.lieIntensity.value, app.settings.flipHorizontal, app.settings.rotationDeg, 0, app.quota.count);
+        Gdiplus::RectF badge((float)pos.x, (float)pos.y, (float)(KuroQuotaCellWidth * app.quota.count), KuroQuotaHeight);
         Gdiplus::GraphicsPath shape;
         dressing::roundRect(shape, badge, 15);
-        Gdiplus::SolidBrush background(Gdiplus::Color(224, 23, 23, 23));
+        Gdiplus::SolidBrush background(Gdiplus::Color(240, 22, 22, 22));
+        g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
         g.FillPath(&background, &shape);
-        badge.Y += 3;
-        dressing::text(g, app.quotaLabel, 16, Gdiplus::FontStyleRegular,
-                       Gdiplus::Color(255,255,255,255), badge, Gdiplus::StringAlignmentCenter);
+        for (int i = 0; i < app.quota.count; ++i) {
+            const auto& dial = app.quota.dials[i];
+            float x = badge.X + i * KuroQuotaCellWidth;
+            Gdiplus::RectF ring(x + 9, badge.Y + 8, 20, 20);
+            Gdiplus::Pen track(Gdiplus::Color(255, 92, 92, 92), 3);
+            g.DrawEllipse(&track, ring);
+            if (dial.remaining > 0) {
+                Gdiplus::Pen pen(Gdiplus::Color(0xff000000u | dial.rgb), 3);
+                pen.SetLineCap(Gdiplus::LineCapRound, Gdiplus::LineCapRound, Gdiplus::DashCapRound);
+                g.DrawArc(&pen, ring, -90, dial.remaining * 3.6f);
+            }
+            dressing::text(g, utf8ToWide(dial.title), 10.5f, Gdiplus::FontStyleRegular,
+                Gdiplus::Color(255,207,207,207), Gdiplus::RectF(x + 35, badge.Y + 1, 65, 16));
+            dressing::text(g, utf8ToWide(dial.value), 16, Gdiplus::FontStyleBold,
+                Gdiplus::Color(255,255,255,255), Gdiplus::RectF(x + 34, badge.Y + 13, 66, 22));
+        }
     }
 
     g.Flush(Gdiplus::FlushIntentionSync);

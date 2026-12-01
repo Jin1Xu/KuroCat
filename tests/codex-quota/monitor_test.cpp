@@ -11,11 +11,19 @@ int main() {
     std::string previous;
     const auto deadline = steady_clock::now() + seconds(6);
     while (steady_clock::now() < deadline) {
-        std::string value = kurocat_quota_windows();
+        const auto badge = kurocat_quota_badge();
+        std::string value;
+        for (int i = 0; i < badge.count; ++i) {
+            const auto& dial = badge.dials[i];
+            char color[8];
+            std::snprintf(color, sizeof(color), "%06x", dial.rgb);
+            if (i) value += " / ";
+            value += std::string(dial.title) + " " + dial.value + " #" + color;
+        }
         if (value != previous) {
             std::puts(value.c_str());
             previous = value;
-            if (value == "--") break;
+            if (badge.dials[0].remaining == -1) break;
         }
         std::this_thread::sleep_for(milliseconds(10));
     }

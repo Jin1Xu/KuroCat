@@ -325,6 +325,13 @@ public:
     // True while draw() re-enters itself to paint the seated pose underneath a fading scruff-lift pose.
     static bool& seatedOnlyPass() { static bool v = false; return v; }
 
+    static Pt headPosition(const CatPhysics& physics, const SkinSpec& skin) {
+        return {CatPhysics::SeatAnchor.x + physics.bodyShiftX.value + physics.bodyTilt.value * 36.0f
+                                         + physics.headYaw.value * kurorig::HeadShiftPerYaw,
+                126.0f + buildOf(skin).headLift + physics.headOffsetY.value + physics.headPitch.value * 4.8f
+                      + physics.breathingOffset() * 1.1f - std::clamp(physics.scruffDrag.value, 0.0f, 1.0f) * 22.0f};
+    }
+
     static void draw(cairo_t* cr, const CatPhysics& physics, const CatSettings& settings, const SkinSpec& skin, const KeyboardSkinSpec& kbSkin) {
         whiteOutlineEnabled() = settings.whiteOutline;
         cairo_matrix_t baseMatrix;

@@ -68,7 +68,7 @@ static inline std::string TS(const std::string& zh, const std::string& en, const
 }
 
 struct LinuxApp {
-    std::string quotaLabel;
+    KuroQuotaBadge quota{};
     GtkWidget* window = nullptr;
     GtkWidget* drawArea = nullptr;
     G_GNUC_BEGIN_IGNORE_DEPRECATIONS
@@ -2741,21 +2741,44 @@ static gboolean onDraw(GtkWidget* widget, cairo_t* cr, gpointer) {
     cairo_save(cr);
     cairo_scale(cr, (double)w / CatPhysics::CanvasWidth, (double)h / CatPhysics::CanvasHeight);
     CatRenderer::draw(cr, g_app->physics, g_app->settings, activeSkin(*g_app), activeKeyboardSkin(*g_app));
-    if (!g_app->quotaLabel.empty()) {
+    const auto& quota = g_app->quota;
+    if (quota.count > 0) {
+        const auto& skin = activeSkin(*g_app);
+        const auto head = CatRenderer::headPosition(g_app->physics, skin);
+        auto pos = kurocat_quota_origin(head.x, head.y, skin.shape.headScale, skin.shape.earSize,
+            g_app->physics.lieIntensity.value, g_app->settings.flipHorizontal, g_app->settings.rotationDeg, 0, quota.count);
+        cairo_translate(cr, pos.x, pos.y);
+        roundedRectPath(cr, 0, 0, KuroQuotaCellWidth * quota.count, KuroQuotaHeight, 15);
+        cairo_set_source_rgba(cr, 0.085, 0.085, 0.085, 0.94);
+        cairo_fill(cr);
         auto* layout = pango_cairo_create_layout(cr);
         auto* font = pango_font_description_from_string("Sans Medium");
-        pango_font_description_set_absolute_size(font, 16 * PANGO_SCALE);
-        pango_layout_set_font_description(layout, font);
-        pango_layout_set_text(layout, g_app->quotaLabel.c_str(), -1);
-        int width, height;
-        pango_layout_get_pixel_size(layout, &width, &height);
-        double x = (CatPhysics::CanvasWidth - width) / 2;
-        roundedRectPath(cr, x - 12, 3, width + 24, height + 8, (height + 8) / 2.0);
-        cairo_set_source_rgba(cr, 0.09, 0.09, 0.09, 0.88);
-        cairo_fill(cr);
-        cairo_move_to(cr, x, 7);
-        cairo_set_source_rgb(cr, 1, 1, 1);
-        pango_cairo_show_layout(cr, layout);
+        constexpr double pi = 3.141592653589793;
+        cairo_set_line_width(cr, 3);
+        cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
+        for (int i = 0; i < quota.count; ++i) {
+            const auto& dial = quota.dials[i];
+            double x = i * KuroQuotaCellWidth;
+            cairo_set_source_rgb(cr, 0.36, 0.36, 0.36);
+            cairo_arc(cr, x + 19, 18, 10, 0, 2 * pi);
+            cairo_stroke(cr);
+            if (dial.remaining > 0) {
+                cairo_set_source_rgb(cr, (dial.rgb >> 16) / 255.0, ((dial.rgb >> 8) & 255) / 255.0, (dial.rgb & 255) / 255.0);
+                cairo_arc(cr, x + 19, 18, 10, -pi / 2, -pi / 2 + dial.remaining * pi / 50);
+                cairo_stroke(cr);
+            }
+            auto text = [&](const char* value, double size, double y, double gray, PangoWeight weight) {
+                pango_font_description_set_absolute_size(font, size * PANGO_SCALE);
+                pango_font_description_set_weight(font, weight);
+                pango_layout_set_font_description(layout, font);
+                pango_layout_set_text(layout, value, -1);
+                cairo_set_source_rgb(cr, gray, gray, gray);
+                cairo_move_to(cr, x + 37, y);
+                pango_cairo_show_layout(cr, layout);
+            };
+            text(dial.title, 10.5, 2, 0.81, PANGO_WEIGHT_MEDIUM);
+            text(dial.value, 16, 13, 1, PANGO_WEIGHT_SEMIBOLD);
+        }
         pango_font_description_free(font);
         g_object_unref(layout);
     }
@@ -3717,11 +3740,9 @@ int main(int argc, char** argv) {
 
     kurocat_quota_start();
     auto quotaTimer = g_timeout_add_seconds(1, +[](gpointer) -> gboolean {
-        std::string windows = kurocat_quota_windows();
-        std::string label = windows == "--" ? T("Codex 额度暂不可用", "Codex quota unavailable", "Лимит Codex недоступен")
-            : std::string(T("Codex 剩余", "Codex left", "Codex остаток")) + "  " + windows;
-        if (label != g_app->quotaLabel) {
-            g_app->quotaLabel = label;
+        auto quota = kurocat_quota_badge();
+        if (std::memcmp(&g_app->quota, &quota, sizeof(quota)) != 0) {
+            g_app->quota = quota;
             gtk_widget_queue_draw(g_app->drawArea);
         }
         return G_SOURCE_CONTINUE;
