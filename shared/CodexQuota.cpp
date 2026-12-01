@@ -47,7 +47,7 @@ public:
             TerminateProcess(process, 0);
         closeHandle(process);
     }
-    bool open() {
+    bool open(const std::string&) {
         // Resolve only in absolute PATH directories or the standalone install location.
         std::wstring dirs = _wgetenv(L"PATH") ? _wgetenv(L"PATH") : L"";
         if (const auto* home = _wgetenv(L"USERPROFILE"))
@@ -123,12 +123,16 @@ public:
         kill(pid, SIGKILL);
         while (waitpid(pid, nullptr, 0) < 0 && errno == EINTR) {}
     }
-    bool open() {
+    bool open(const std::string& preferredExecutable) {
         std::string dirs = getenv("PATH") ? getenv("PATH") : "";
         if (const auto* home = getenv("HOME")) dirs = std::string(home) + "/.local/bin:" + dirs;
         dirs += ":/opt/homebrew/bin:/usr/local/bin:/usr/bin";
         std::string exe;
-        for (size_t i = 0; i < dirs.size();) {
+        if (!preferredExecutable.empty() && preferredExecutable.front() == '/' &&
+            access(preferredExecutable.c_str(), X_OK) == 0) {
+            exe = preferredExecutable;
+        }
+        for (size_t i = 0; exe.empty() && i < dirs.size();) {
             auto end = dirs.find(':', i);
             auto dir = dirs.substr(i, end-i);
             if (!dir.empty() && dir[0] == '/' && access((dir + "/codex").c_str(), X_OK) == 0) {
@@ -294,17 +298,17 @@ void monitor(Channel& channel) {
 }
 } // namespace
 
-void kurocat_quota_start() {
+void kurocat_quota_start(const char* preferredExecutable) {
     if (worker.joinable()) return;
     publish(emptyBadge(true));
     stopping = false;
     static const int registered = std::atexit(kurocat_quota_stop);
     (void)registered;
-    worker = std::thread([] {
+    worker = std::thread([executable = std::string(preferredExecutable ? preferredExecutable : "")] {
         while (!stopping) {
             {
                 Channel channel;
-                if (channel.open()) monitor(channel);
+                if (channel.open(executable)) monitor(channel);
             }
             publish(emptyBadge());
             std::unique_lock<std::mutex> lock(mutex);

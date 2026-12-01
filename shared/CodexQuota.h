@@ -4,7 +4,7 @@
 extern "C" {
 #endif
 
-void kurocat_quota_start(void);
+void kurocat_quota_start(const char* preferredExecutable);
 void kurocat_quota_stop(void);
 typedef struct {
     int remaining;  // -1 unavailable, -2 loading

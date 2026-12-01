@@ -3869,7 +3869,7 @@ int main(int argc, char** argv) {
     }
     startAsyncUpdateCheck(false, 2500);
 
-    kurocat_quota_start();
+    kurocat_quota_start(nullptr);
     auto quotaTimer = g_timeout_add_seconds(1, +[](gpointer) -> gboolean {
         auto quota = kurocat_quota_badge();
         if (std::memcmp(&g_app->quota, &quota, sizeof(quota)) != 0) {

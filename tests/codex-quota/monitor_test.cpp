@@ -5,9 +5,9 @@
 #include <thread>
 
 // Print each visible state. The fake app server drives replies, pushes and disconnects.
-int main() {
+int main(int argc, char* argv[]) {
     using namespace std::chrono;
-    kurocat_quota_start();
+    kurocat_quota_start(argc > 1 ? argv[1] : nullptr);
     std::string previous;
     const auto deadline = steady_clock::now() + seconds(6);
     while (steady_clock::now() < deadline) {

@@ -167,7 +167,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         observePowerNotifications()
         observeMusicPlayerNotifications()
         startRenderLoop()
-        kurocat_quota_start()
+        if let desktopApp = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.openai.codex") {
+            let codexCLI = desktopApp.appendingPathComponent("Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex")
+            codexCLI.withUnsafeFileSystemRepresentation { kurocat_quota_start($0) }
+        } else {
+            kurocat_quota_start(nil)
+        }
         startWindowWatchdog()
         startHourlyAnnouncement()
 

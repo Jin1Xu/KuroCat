@@ -6009,7 +6009,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
     }
 
     app.audioPollingEnabled.store(app.settings.autoHeadphonesOnMusic, std::memory_order_relaxed);
-    if (!app.isElevated) kurocat_quota_start();
+    if (!app.isElevated) kurocat_quota_start(nullptr);
     app.audioThread = std::thread([&app]() {
         HRESULT hrCom = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
         double sustainedSince = 0.0;
